@@ -1,40 +1,86 @@
 @echo off
+rem ==========================================================================
+rem  agy-prompt-patcher  launcher (double-click on Windows)
+rem
+rem  ASCII ONLY -- on purpose. cmd.exe mis-parses UTF-8 Chinese inside .bat
+rem  files depending on the active code page, which silently swallows the
+rem  first bytes of the following line and breaks option parsing.
+rem  All user-facing Chinese messages live in the Python code instead.
+rem
+rem  Edit only the CONFIG block below.
+rem ==========================================================================
 chcp 65001 >nul 2>&1
-setlocal
-rem ==========================================================================
-rem  agy-prompt-patcher  启动脚本（Windows 双击）
-rem  所有可配置项集中在下面这一段，改完保存即可，不用动其它文件
-rem ==========================================================================
-set "PYTHON=py -3"                           :: Python 命令，可带参数；路径含空格请把引号写进值里
-set "AGY_EXE="                               :: 留空=自动发现；或填 language_server.exe 完整路径
-set "AGY_RECIPES=recipes\2.29.0.json"        :: 规则集（相对仓库根目录）
-set "AGY_MODE=gui"                           :: gui=桌面界面 / status=只读命令行
-rem ==========================================================================
+setlocal enableextensions
+
+rem ---------------------------- CONFIG --------------------------------------
+rem PYTHON  : interpreter command. May carry args. Leave as "auto" to probe
+rem           py -3, then python, then python3. Put quotes inside the value if
+rem           the path has spaces, e.g. set "PYTHON="C:\Py 3\python.exe""
+set "PYTHON=auto"
+rem AGY_EXE : leave EMPTY for auto-discovery, or set a full language_server path
+set "AGY_EXE="
+rem AGY_RECIPES : rule set, relative to the repo root
+set "AGY_RECIPES=recipes\2.29.0.json"
+rem AGY_MODE : gui = desktop window / status = read-only console listing
+set "AGY_MODE=gui"
+rem --------------------------------------------------------------------------
 
 cd /d "%~dp0.."
+if errorlevel 1 (
+    echo [X] Cannot enter the repo root: %~dp0..
+    pause
+    exit /b 2
+)
+
 if not "%AGY_EXE%"=="" set "AGY_LANGUAGE_SERVER=%AGY_EXE%"
 
-echo [*] 工作目录: %CD%
-echo [*] 解释器  : %PYTHON%
+rem -- resolve the interpreter -----------------------------------------------
+if /I not "%PYTHON%"=="auto" goto have_python
 
-rem 无 tkinter 时自动降级，避免双击后白屏无输出
+set "PYTHON="
+for %%C in ("py -3" "python" "python3") do (
+    if not defined PYTHON (
+        %%~C -c "import sys; sys.exit(0 if sys.version_info>=(3,9) else 1)" >nul 2>&1
+        if not errorlevel 1 set "PYTHON=%%~C"
+    )
+)
+if not defined PYTHON (
+    echo [X] No Python 3.9+ found ^(tried: py -3, python, python3^).
+    echo     Install Python 3.9 or newer, then run this file again.
+    echo     If Python lives somewhere unusual, set PYTHON at the top of this file.
+    pause
+    exit /b 2
+)
+
+:have_python
+echo [*] Working dir : %CD%
+echo [*] Interpreter : %PYTHON%
+echo.
+
+rem -- pick a mode that this interpreter can actually run ---------------------
 %PYTHON% -c "import tkinter" >nul 2>&1
 if errorlevel 1 (
-    echo [!] 当前解释器没有 tkinter，自动降级为只读命令行模式。
-    echo     如需桌面界面，把上方 PYTHON 改成带 tkinter 的解释器（例如官方 CPython）。
+    echo [!] This Python has no tkinter, so the desktop UI is unavailable.
+    echo     Falling back to console mode. For the GUI, install tkinter or
+    echo     point PYTHON at an interpreter that ships it.
+    echo.
     set "AGY_MODE=status"
 )
 
 if /I "%AGY_MODE%"=="gui" (
     %PYTHON% agy_patcher.py gui --recipes "%AGY_RECIPES%"
-) else (
-    %PYTHON% agy_patcher.py status --recipes "%AGY_RECIPES%"
-    echo.
-    pause
+    goto done
 )
-if errorlevel 1 (
-    echo.
-    echo [X] 运行失败，请确认 Python 3.9+ 与上方 PYTHON 配置正确。
-    pause
+
+%PYTHON% agy_patcher.py status --recipes "%AGY_RECIPES%"
+set "RC=%ERRORLEVEL%"
+echo.
+if not "%RC%"=="0" (
+    echo [X] Run failed with exit code %RC%.
+    echo     If the binary was not found, set AGY_EXE at the top of this file
+    echo     to the full path of language_server.exe.
 )
+pause
+
+:done
 endlocal

@@ -52,6 +52,7 @@ def candidate_paths() -> list[Path]:
     if system == "Windows":
         bases = [
             _rel(r"%LOCALAPPDATA%\Programs\antigravity"),
+            _rel(r"%LOCALAPPDATA%\Programs\Antigravity IDE") / "_",
             _rel(r"%PROGRAMFILES%\Antigravity"),
             _rel(r"%PROGRAMFILES(X86)%\Antigravity"),
         ]
@@ -97,6 +98,9 @@ def candidate_paths() -> list[Path]:
     return unique
 
 
+MIN_BACKEND_BYTES = 10_000_000
+
+
 def discover_exe(explicit: str | os.PathLike[str] | None = None) -> Path | None:
     """Resolve the backend binary. ``explicit`` always wins."""
     if explicit:
@@ -104,11 +108,42 @@ def discover_exe(explicit: str | os.PathLike[str] | None = None) -> Path | None:
         return p if p.is_file() else None
     for p in candidate_paths():
         try:
-            if p.is_file() and p.stat().st_size > 10_000_000:
+            if p.is_file() and p.stat().st_size > MIN_BACKEND_BYTES:
                 return p.resolve()
         except OSError:
             continue
     return None
+
+
+def discovery_report() -> list[tuple[Path, int]]:
+    """Every candidate that exists and is big enough, in resolution order.
+
+    Used by the UI to show *why* a path was picked, and to warn when the hit
+    came from ``PATH`` rather than a real Antigravity install directory.
+    """
+    out: list[tuple[Path, int]] = []
+    for p in candidate_paths():
+        try:
+            if p.is_file():
+                size = p.stat().st_size
+                if size > MIN_BACKEND_BYTES:
+                    out.append((p.resolve(), size))
+        except OSError:
+            continue
+    return out
+
+
+def is_install_dir(p: Path) -> bool:
+    """True when ``p`` sits inside an Antigravity install tree.
+
+    A stray ``agy.exe`` on ``PATH`` is a *different* product (the standalone
+    CLI). Patching it silently would apply a partial rule set, so the caller
+    is expected to surface a warning instead of treating it as a normal hit.
+    """
+    low = str(p).lower().replace("/", "\\")
+    markers = ("\\programs\\antigravity\\", "\\programs\\antigravity ide\\",
+               "\\antigravity\\resources\\", "/applications/antigravity.app/")
+    return any(m in low for m in markers)
 
 
 def _pe_file_version(path: Path) -> str | None:

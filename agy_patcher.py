@@ -34,7 +34,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agypatch import __version__  # noqa: E402
-from agypatch.config import RECIPES_DIR, discover_exe, utf8_stdout  # noqa: E402
+from agypatch.config import (  # noqa: E402
+    RECIPES_DIR, discover_exe, discovery_report, is_install_dir, utf8_stdout,
+)
 from agypatch.engine import (AMBIGUOUS, APPLIED, MISSING, READY, apply_plan,  # noqa: E402
                              build_plan, restore)
 from agypatch.recipes import RecipeError, load_recipes  # noqa: E402
@@ -53,7 +55,21 @@ def resolve_exe(explicit: str | None) -> Path:
     if exe is None:
         print("[X] 找不到 language_server 二进制。")
         print("    用 --exe <路径> 指定，或设置环境变量 AGY_LANGUAGE_SERVER。")
+        print()
+        print("    已尝试的位置（存在且大于 10MB 的才会被选中）：")
+        report = discovery_report()
+        if not report:
+            print("      （一个都没有。Antigravity 可能装在非默认目录，请用 --exe 指定。）")
+        for p, size in report:
+            tag = "安装目录" if is_install_dir(p) else "非安装目录"
+            print(f"      - [{tag}] {p}  ({size:,} B)")
         sys.exit(2)
+    if not explicit and not is_install_dir(exe):
+        print(f"[!] 自动选中的不是 Antigravity 安装目录内的二进制：")
+        print(f"    {exe}")
+        print("    这可能是独立 CLI 版本，规则锚点未必齐全。")
+        print("    如确认要打这个目标，请用 --exe 显式指定以跳过本提示。")
+        print()
     return exe
 
 
