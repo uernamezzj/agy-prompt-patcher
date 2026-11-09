@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
-from .backup import (atomic_write, create_backup, list_backups, read_pristine,
-                     sha256, update_patched_hash)
+from .backup import (atomic_write, create_backup, factory_shas, find_baseline,
+                     list_backups, read_pristine, sha256, update_patched_hash)
 from .config import product_version, running_processes
 from .recipes import Recipe, RecipeSet
 from .slots import PAD_BYTE, find_anchors, scan_slots, slot_at
@@ -111,6 +111,7 @@ class ApplyResult:
     written: int
     backup_id: str = ""
     backup_bytes: int = 0
+    backup_is_baseline: bool = False
     new_sha256: str = ""
     messages: list[str] = field(default_factory=list)
 
@@ -264,13 +265,25 @@ def apply_plan(exe: Path, data: bytes, plan: Plan, *, confirm: bool = False) -> 
         return result
 
     entries = [a.as_backup_record() for a in plan.ready]
+
+    # Before touching anything, make sure a restore-to-shipping anchor survives.
+    # Never rely on "we can always make one next time": once the binary is patched
+    # the factory bytes are gone from this machine forever.
+    is_factory = sha256(data).lower() in factory_shas()
+    has_baseline = find_baseline(exe) is not None
+    if not has_baseline and not is_factory:
+        result.messages.append(
+            "warning: no factory baseline exists and the current binary is not a known "
+            "factory build -- nothing on this machine can restore the shipping state")
+
     try:
-        info = create_backup(exe, data, entries, plan.recipe_set)
+        info = create_backup(exe, data, entries, plan.recipe_set, baseline=is_factory)
     except (OSError, FileExistsError) as e:
         result.messages.append(f"refused: backup failed: {e}")
         return result
     result.backup_id = info.id
     result.backup_bytes = info.stored_bytes
+    result.backup_is_baseline = info.is_baseline
 
     buf = bytearray(data)
     for a in plan.ready:
@@ -319,7 +332,12 @@ def restore(exe: Path, backup_id: str | None = None, *, confirm: bool = False,
         return False, "backup files missing (.json or .bin)"
 
     current = exe.read_bytes()
-    if info.patched_sha256 and sha256(current) != info.patched_sha256 and not force:
+    # A baseline backup means "go back to the shipping build", not "undo that one
+    # patch run", so a stale patched hash is expected and must not block it.
+    # Safety still holds: read_pristine() verifies the bytes it produces against
+    # original_sha256 before anything is written.
+    if (info.patched_sha256 and sha256(current) != info.patched_sha256
+            and not force and not info.is_baseline):
         return False, ("current binary does not match this backup's patched hash "
                        "(another patch or upgrade happened); use force=True to override")
     try:

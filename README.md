@@ -194,13 +194,24 @@ Windows **双击根目录的 `启动.bat`** 即可，控制台模式，只有三
 - **可执行** / **已装配** / **未匹配** 各多少条
 - **是否现在一键装配？[Y/n]** —— 回车即装配，写入前自动备份
 
-备份只存被替换掉的字节（`ranges` 模式），一次完整装配约 **6 KB**，不是整份 exe 的 179 MB。还原依旧是逐字节校验后写回：
+备份只存被替换掉的字节（`ranges` 模式），一次完整装配约 **6 KB**，不是整份 exe 的 179 MB。
+
+**出厂原版是独立一份、永不清理的锚。** 装配前工具会先确认 `.agybak/` 里有没有
+「出厂基线」——即 `original_sha256` 命中 `data/baselines.json` 的那份备份。已有就跳过；
+当前二进制本身就是出厂构建，则把这次备份直接标记为基线。`prune` 永远不会删它：
+一旦丢了，这台机器就再没有回到出厂状态的可能，后续任何补丁也补不回来。
 
 ```bash
-python agy_patcher.py restore --yes         # 还原到装配前
-python agy_patcher.py backups               # 看备份占用
-python agy_patcher.py backups --prune --yes # 只留最新 1 份
+python agy_patcher.py backups                    # 看备份，出厂基线会单独标注
+python agy_patcher.py factory                    # 查出厂基线信息
+python agy_patcher.py factory --export <路径>    # 导出一份副本归档
+python agy_patcher.py restore --factory --yes    # 直接还原到出厂（哈希校验后写入）
+python agy_patcher.py backups --prune --yes      # 清冗余，基线不受影响
 ```
+
+换机器、或本地基线丢失时，从
+[Release `factory-2.29.0`](https://github.com/uernamezzj/agy-prompt-patcher/releases/tag/factory-2.29.0)
+取回原始二进制（187,342,336 B，SHA256 `c98e7c33…`）。
 
 需要逐条明细时再用 `status` / `plan`；桌面 GUI 仍然可用（`python agy_patcher.py gui`），但不是必须。Linux/macOS 用 `scripts/run.sh`。
 
@@ -231,8 +242,9 @@ L0 通道可用 `--scope global|project|all`、`--workspace <目录>`、`--paylo
 | `status` | L3 | 只读 | 二进制版本 / 大小 / SHA256 / 槽数 + 每条规则命中状态 |
 | `plan` | L3 | 只读 | 逐条列出 `READY` 项的偏移、槽长、原文、新文、填充字节数 |
 | `apply --yes` | L3 | **写** | 备份 → 等长写入 → 原子替换 → 逐条读回校验 |
-| `restore --yes [--id X] [--force]` | L3 | **写** | 从 `.agybak/` 里校验过的备份还原 |
-| `backups` / `recipes` | L3 | 只读 | 列出备份 / 规则集 |
+| `restore --yes [--id X] [--factory] [--force]` | L3 | **写** | 从 `.agybak/` 里校验过的备份还原；`--factory` 直接选出厂基线 |
+| `factory [--export PATH]` | L3 | 只读 / 导出 | 查看未打补丁的出厂基线，可导出副本 |
+| `backups` / `recipes` | L3 | 只读 | 列出备份（标注出厂基线）/ 规则集 |
 | `gui` | — | — | 启动 tkinter 桌面界面 |
 
 `status` / `plan` 的状态码：

@@ -16,7 +16,7 @@ from __future__ import annotations
 import sys
 
 from . import engine as _engine
-from .backup import list_backups
+from .backup import factory_shas, find_baseline, list_backups
 from .engine import MISSING, Plan, apply_plan
 from .recipes import RecipeSet
 
@@ -72,11 +72,22 @@ def render(plan: Plan, rs: RecipeSet) -> str:
         lines.append(f"  备份     约 {_human(estimate_backup_bytes(plan))}"
                      "（只存被替换的字节，不复制整份 exe）")
     else:
-        backups = list_backups(plan.exe)
-        if backups:
-            lines.append(f"  备份     {len(backups)} 份，共 "
-                         f"{_human(sum(b.stored_bytes for b in backups))}")
-    lines.append("  还原     python agy_patcher.py restore --yes")
+        extra = [b for b in list_backups(plan.exe) if not b.is_baseline]
+        if extra:
+            lines.append(f"  备份     {len(extra)} 份，共 "
+                         f"{_human(sum(b.stored_bytes for b in extra))}")
+
+    # The factory build is the one thing that cannot be recreated later, so its
+    # state is always reported before any write.
+    bl = find_baseline(plan.exe)
+    if bl is not None:
+        lines.append(f"  出厂版   已保留 {bl.id[:15]}…（{_human(bl.stored_bytes)}）永不清理")
+    elif plan.exe_sha256.lower() in factory_shas():
+        lines.append("  出厂版   本次装配前自动建立并永久保留")
+    else:
+        lines.append("  出厂版   缺失（当前已非出厂构建，无法补建）")
+
+    lines.append("  还原     python agy_patcher.py restore --factory --yes")
     lines.append(RULE)
     return "\n".join(lines)
 
@@ -113,7 +124,7 @@ def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> in
     if not plan.ready:
         if plan.applied:
             print("  [OK] 已经装配完成，无需重复操作。")
-            print("       如需还原：python agy_patcher.py restore --yes")
+            print("       如需还原：python agy_patcher.py restore --factory --yes")
             return 0
         print("  [X] 没有可写入的规则，可能规则集与当前版本不匹配。")
         print("      未改动任何字节。先跑 `python agy_patcher.py drift` 定位新锚点。")
@@ -141,6 +152,8 @@ def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> in
 
     print(f"  [OK] {result.written} 条已写入，逐条读回校验通过")
     print(f"       备份 {result.backup_id}（{_human(result.backup_bytes)}）")
+    if result.backup_is_baseline:
+        print("       这是出厂基线，已标记为永不清理")
     print("       重启 Antigravity 后生效")
-    print("       如需还原：python agy_patcher.py restore --yes")
+    print("       如需还原：python agy_patcher.py restore --factory --yes")
     return 0

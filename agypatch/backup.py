@@ -30,10 +30,31 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import BACKUP_DIRNAME
+from .config import BACKUP_DIRNAME, PROJECT_ROOT
 
 MODE_RANGES = "ranges"
 MODE_FULL = "full"
+
+BASELINE_FILE = PROJECT_ROOT / "data" / "baselines.json"
+
+
+def factory_shas() -> set[str]:
+    """SHA256 values of known untouched factory builds.
+
+    Sourced from ``data/baselines.json``. A backup whose ``original_sha256`` is
+    in this set captured the binary *before* anything was ever patched, so it is
+    the permanent "restore to shipping state" anchor and must never be pruned.
+    """
+    try:
+        obj = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    out: set[str] = set()
+    for entry in obj.get("builds") or []:
+        sha = str(entry.get("sha256") or "").strip().lower()
+        if sha:
+            out.add(sha)
+    return out
 
 
 def sha256(data: bytes) -> str:
@@ -64,6 +85,12 @@ class BackupInfo:
     patched_sha256: str = ""
     recipe_set: str = ""
     mode: str = MODE_FULL
+    baseline: bool = False
+
+    @property
+    def is_baseline(self) -> bool:
+        """True when this backup holds pre-first-patch bytes of a factory build."""
+        return self.baseline or self.original_sha256.lower() in factory_shas()
 
     @property
     def exists(self) -> bool:
@@ -85,12 +112,17 @@ class BackupInfo:
 
 
 def create_backup(exe: Path, data: bytes, patches: list[dict], recipe_set: str,
-                  *, compact: bool = True) -> BackupInfo:
+                  *, compact: bool = True, baseline: bool = False) -> BackupInfo:
     """Write the pristine bytes needed for a restore.
 
     ``patches`` entries should carry ``offset``/``length``/``original_b64`` so a
     compact ``ranges`` backup can be written. When any entry lacks the raw bytes
     we fall back to a full copy rather than storing something we cannot restore.
+
+    ``baseline=True`` marks the backup as the shipping-state anchor: it is
+    exempt from pruning and can always be restored regardless of what the binary
+    looks like now. Callers set it when the bytes being captured are a known
+    factory build (see :func:`factory_shas`).
     """
     d = backup_dir(exe)
     d.mkdir(parents=True, exist_ok=True)
@@ -140,6 +172,7 @@ def create_backup(exe: Path, data: bytes, patches: list[dict], recipe_set: str,
         "recipe_set": recipe_set,
         "mode": mode,
         "patch_count": patch_count,
+        "baseline": bool(baseline),
         "patches": ranges if compact_ok else patches,
     }
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -147,7 +180,7 @@ def create_backup(exe: Path, data: bytes, patches: list[dict], recipe_set: str,
         id=bid, bin_path=bin_path, manifest_path=manifest_path,
         original_sha256=digest, size=len(data),
         created=manifest["created"], patches=patch_count,
-        recipe_set=recipe_set, mode=mode,
+        recipe_set=recipe_set, mode=mode, baseline=bool(baseline),
     )
 
 
@@ -166,27 +199,38 @@ def list_backups(exe: Path) -> list[BackupInfo]:
     d = backup_dir(exe)
     if not d.is_dir():
         return []
+    factory = factory_shas()
     out: list[BackupInfo] = []
     for mp in sorted(d.glob("*.json"), reverse=True):
         bp = mp.with_suffix(".bin")
         try:
             obj = json.loads(mp.read_text(encoding="utf-8"))
             mode = str(obj.get("mode") or (MODE_FULL if bp.is_file() else MODE_RANGES))
+            orig = str(obj.get("original_sha256") or "")
             out.append(BackupInfo(
                 id=str(obj.get("id") or mp.stem),
                 bin_path=bp,
                 manifest_path=mp,
-                original_sha256=str(obj.get("original_sha256") or ""),
+                original_sha256=orig,
                 size=int(obj.get("size") or 0),
                 created=str(obj.get("created") or ""),
                 patches=int(obj.get("patch_count") or len(obj.get("patches") or [])),
                 patched_sha256=str(obj.get("patched_sha256") or ""),
                 recipe_set=str(obj.get("recipe_set") or ""),
                 mode=mode,
+                baseline=bool(obj.get("baseline")) or (bool(orig) and orig.lower() in factory),
             ))
         except (OSError, ValueError, json.JSONDecodeError):
             continue
     return out
+
+
+def find_baseline(exe: Path) -> BackupInfo | None:
+    """Newest backup that captured a factory (never-patched) build, if any."""
+    for info in list_backups(exe):
+        if info.is_baseline and info.exists:
+            return info
+    return None
 
 
 def read_bin(info: BackupInfo) -> bytes:
@@ -233,12 +277,22 @@ def read_pristine(exe: Path, info: BackupInfo) -> bytes:
     return data
 
 
-def prune_backups(exe: Path, keep: int = 1) -> tuple[list[str], int]:
-    """Delete all but the ``keep`` newest backups. Returns (removed ids, freed bytes)."""
+def prune_backups(exe: Path, keep: int = 1,
+                  protect_baseline: bool = True) -> tuple[list[str], int]:
+    """Delete all but the ``keep`` newest backups. Returns (removed ids, freed bytes).
+
+    The factory baseline is never a pruning candidate: losing it would mean the
+    machine can no longer be returned to its shipping state, and no other copy of
+    those bytes exists locally.
+    """
     backups = list_backups(exe)
+    if protect_baseline:
+        candidates = [b for b in backups if not b.is_baseline]
+    else:
+        candidates = backups
     removed: list[str] = []
     freed = 0
-    for info in backups[max(keep, 0):]:
+    for info in candidates[max(keep, 0):]:
         for p in (info.bin_path, info.manifest_path):
             try:
                 if p.is_file():

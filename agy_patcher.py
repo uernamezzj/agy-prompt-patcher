@@ -40,7 +40,8 @@ from agypatch.config import (  # noqa: E402
 from agypatch.engine import (AMBIGUOUS, APPLIED, MISSING, READY, apply_plan,  # noqa: E402
                              build_plan, restore)
 from agypatch.recipes import RecipeError, load_recipes  # noqa: E402
-from agypatch.backup import list_backups, prune_backups  # noqa: E402
+from agypatch.backup import (find_baseline, list_backups, prune_backups,  # noqa: E402
+                             read_pristine, sha256)
 from agypatch import quick as quick_flow  # noqa: E402
 from agypatch.doctor import render as render_doctor, run_doctor  # noqa: E402
 from agypatch import inject as l0  # noqa: E402
@@ -172,8 +173,54 @@ def cmd_restore(args) -> int:
     if not args.yes:
         print("[X] 还原必须显式加 --yes。")
         return 2
-    ok, msg = restore(exe, args.id, confirm=True, force=args.force)
+    backup_id = args.id
+    if getattr(args, "factory", False):
+        bl = find_baseline(exe)
+        if bl is None:
+            print("  [X] 本地没有出厂基线备份，无法还原到出厂状态。")
+            print("      先在有基线备份的机器上导出，或从 GitHub Release 下载原始版。")
+            return 1
+        backup_id = bl.id
+        print(f"  出厂基线：{bl.id}")
+        print(f"  目标 sha：{bl.original_sha256[:16]}  （{bl.size:,} B）")
+    ok, msg = restore(exe, backup_id, confirm=True, force=args.force)
     print(("  [✓] " if ok else "  [X] ") + msg)
+    return 0 if ok else 1
+
+
+def cmd_factory(args) -> int:
+    """Inspect or export the untouched factory build kept in .agybak/."""
+    exe = resolve_exe(args.exe)
+    bl = find_baseline(exe)
+    if bl is None:
+        print("  [!] 没有找到出厂基线备份。")
+        print("      说明这台机器第一次被打补丁时就不是已知的出厂构建，")
+        print("      或者备份目录被清空过。")
+        return 1
+    print(f"  基线 ID  : {bl.id}")
+    print(f"  创建时间 : {bl.created[:19]}")
+    print(f"  大小     : {bl.size:,} B（{bl.size / 1024 / 1024:.1f} MB）")
+    print(f"  sha256   : {bl.original_sha256}")
+    print(f"  存储模式 : {bl.mode}")
+
+    if not args.export:
+        print("\n  加 --export <文件路径> 可导出一份副本（用于归档或上传 Release）。")
+        return 0
+
+    try:
+        data = read_pristine(exe, bl)
+    except (OSError, ValueError) as e:
+        print(f"  [X] 导出失败：{e}")
+        return 1
+    out = Path(args.export).expanduser()
+    if out.is_dir():
+        out = out / f"{exe.stem}-{bl.original_sha256[:12]}{exe.suffix}"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+    got = sha256(out.read_bytes())
+    ok = got == bl.original_sha256
+    print(f"\n  已导出 : {out}")
+    print(f"  校验   : {'通过' if ok else '失败'}  {got[:16]}")
     return 0 if ok else 1
 
 
@@ -183,11 +230,17 @@ def cmd_backups(args) -> int:
     if not items:
         print("  暂无备份。")
         return 0
-    print(f"  {'ID':<34}{'创建时间':<22}{'占用':>10}{'补丁数':>8}  模式")
+    print(f"  {'ID':<34}{'创建时间':<22}{'占用':>10}{'补丁数':>8}  {'模式':<8}标记")
     for b in items:
-        print(f"  {b.id:<34}{b.created[:19]:<22}{b.stored_bytes:>10,}{b.patches:>8}  {b.mode}")
+        tag = "出厂基线（永不清理）" if b.is_baseline else ""
+        print(f"  {b.id:<34}{b.created[:19]:<22}{b.stored_bytes:>10,}{b.patches:>8}  {b.mode:<8}{tag}")
     total = sum(b.stored_bytes for b in items)
     print(f"\n  合计 {len(items)} 份，占用 {total:,} B（{total / 1024 / 1024:.1f} MB）")
+    bl = find_baseline(exe)
+    if bl is None:
+        print("  [!] 没有出厂基线备份 —— 当前状态无法还原到出厂。")
+    else:
+        print(f"  出厂基线：{bl.id}  sha256 {bl.original_sha256[:16]}")
 
     if args.prune:
         if not args.yes:
@@ -402,8 +455,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("quick", cmd_quick, "一键装配：匹配数 / 匹配率 / 确认后自动备份写入"),
         ("plan", cmd_plan, "L3 只读预览：逐条列出将要写入的原文/新文"),
         ("apply", cmd_apply, "L3 应用补丁（必须 --yes；自动备份 + 读回校验）"),
-        ("restore", cmd_restore, "L3 从备份还原出厂字节（必须 --yes）"),
-        ("backups", cmd_backups, "列出 .agybak 里的备份"),
+        ("restore", cmd_restore, "L3 从备份还原出厂字节（--factory 直接回出厂；必须 --yes）"),
+        ("backups", cmd_backups, "列出 .agybak 里的备份，标注出厂基线"),
+        ("factory", cmd_factory, "查看/导出未打补丁的出厂基线（--export 写副本）"),
         ("recipes", cmd_recipes, "列出可用规则集"),
         ("doctor", cmd_doctor, "六层只读自检：二进制/规则/计划/运行时/落地/L0"),
         ("gui", cmd_gui, "启动桌面 GUI"),
@@ -421,9 +475,13 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "restore":
             sp.add_argument("--yes", action="store_true", help="确认还原")
             sp.add_argument("--id", help="指定备份 ID（默认最新）")
+            sp.add_argument("--factory", action="store_true", help="还原到出厂基线（忽略时间顺序）")
             sp.add_argument("--force", action="store_true", help="忽略 patched hash 不匹配")
+        if name == "factory":
+            sp.add_argument("--export", metavar="PATH", help="导出一份出厂二进制副本")
         if name == "backups":
-            sp.add_argument("--prune", action="store_true", help="清理旧备份，只保留最新 --keep 份")
+            sp.add_argument("--prune", action="store_true",
+                            help="清理旧备份，只保留最新 --keep 份（出厂基线永不清理）")
             sp.add_argument("--keep", type=int, default=1, help="保留份数（默认 1）")
             sp.add_argument("--yes", action="store_true", help="确认删除")
         if name in ("doctor", "scan", "preflight"):
