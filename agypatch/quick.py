@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sys
 
+from . import engine as _engine
 from .backup import list_backups
 from .engine import MISSING, Plan, apply_plan
 from .recipes import RecipeSet
@@ -116,6 +117,15 @@ def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> in
             return 0
         print("  [X] 没有可写入的规则，可能规则集与当前版本不匹配。")
         print("      未改动任何字节。先跑 `python agy_patcher.py drift` 定位新锚点。")
+        return 1
+
+    procs = _engine.running_processes(plan.exe)
+    if procs:
+        print("  [!] Antigravity 还在运行，现在写入会被拒绝。")
+        print(f"      进程：{', '.join(procs)}")
+        print("      请先完全退出 Antigravity，并确认任务管理器里没有")
+        print("      language_server.exe 残留，然后再运行一次。")
+        print("      未改动任何字节。")
         return 1
 
     if not assume_yes and not _ask("是否现在一键装配？[Y/n]"):
