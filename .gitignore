@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Generated backups live next to the target binary / UserRules, never in git
+.agybak/
+*.agy-tmp
+*.agybak
+*.agybak.json
+*.bin
+*.bak
+
+# L0 injection output when the workspace is this repository itself
+.agents/
+
+# Local state / exports (never commit binaries or machine-specific paths)
+work/
+exports/
+*.local.json
+path.ini
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Packaging
+build/
+dist/
+
+# CI / debug artifacts
+ci.log
+*.log
+.gh_*.json
+
+# 本地专用脱敏规则（含真实值，禁止入库）
+tools/scrub.local.json

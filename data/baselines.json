@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "builds": [
+    {
+      "label": "Antigravity 2.29.0 · win-x64 · factory",
+      "product_version": "2.29.0",
+      "size": 187342336,
+      "sha256": "c98e7c331da5bcc37002a550e7d625b4c636f775fa2804f73777c6a500e1c3d5",
+      "path": "resources/bin/language_server.exe",
+      "note": "未打补丁的出厂构建。交付给他人时，目标应命中这一条；命不中说明源安装包不是官方原版或已被改过。"
+    }
+  ],
+  "known_patched": [
+    {
+      "label": "2.29.0 + 22 rules（本项目 2026-11-09 部署结果）",
+      "product_version": "2.29.0",
+      "size": 187342336,
+      "sha256": "0e3cc5531610bf53c91dde8d7112598f0440915c2185ad6748cfc061fe1db04d",
+      "note": "仅用于识别「已由本工具部署」，不作为出厂基线。"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+# agy-prompt-patcher has NO third-party runtime dependencies.
+# Python 3.9+ standard library only (tkinter ships with CPython on Windows/macOS;
+# on some Linux distros install the python3-tk package for the optional GUI).
+#
+# Development / tests:
+#   python -m unittest discover -s tests -v
+# No install step is required.
+#
+# Optional (tools/audit_layers.py --cdp runtime session probe only):
+#   pip install websocket-client
+# The probe degrades gracefully without it; the rest of the tool is stdlib-only.

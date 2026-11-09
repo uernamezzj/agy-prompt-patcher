@@ -1,0 +1,23 @@
+# Keep shell scripts executable-compatible on Linux/macOS checkouts.
+* text=auto
+*.sh  text eol=lf
+*.py  text eol=lf
+*.md  text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.txt text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never normalise binaries (docs/screenshots evidence images)
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.exe  binary
+*.bin  binary
+*.zip  binary
+
+# The L0 matrix is written verbatim into AGENTS.md -- keep it byte-exact
+payloads/antigravity.matrix.md -text
