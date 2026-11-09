@@ -11,12 +11,13 @@ The engine is deliberately split in two halves:
 """
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
-from .backup import (atomic_write, create_backup, list_backups, read_bin,
+from .backup import (atomic_write, create_backup, list_backups, read_pristine,
                      sha256, update_patched_hash)
 from .config import product_version, running_processes
 from .recipes import Recipe, RecipeSet
@@ -55,6 +56,15 @@ class Action:
     @property
     def short_new(self) -> str:
         return self.new.rstrip(b" ")[:72].decode("ascii", "replace")
+
+    def as_backup_record(self) -> dict:
+        """Lossless record: enough to rebuild the pristine bytes for this slot."""
+        return {
+            "recipe_id": self.recipe_id,
+            "offset": self.offset,
+            "length": self.length,
+            "original_b64": base64.b64encode(self.original).decode("ascii"),
+        }
 
     def as_manifest_entry(self) -> dict:
         return {
@@ -100,6 +110,7 @@ class ApplyResult:
     ok: bool
     written: int
     backup_id: str = ""
+    backup_bytes: int = 0
     new_sha256: str = ""
     messages: list[str] = field(default_factory=list)
 
@@ -252,13 +263,14 @@ def apply_plan(exe: Path, data: bytes, plan: Plan, *, confirm: bool = False) -> 
         result.messages.append("refused: backend still running -> " + ", ".join(procs))
         return result
 
-    entries = [a.as_manifest_entry() for a in plan.ready]
+    entries = [a.as_backup_record() for a in plan.ready]
     try:
         info = create_backup(exe, data, entries, plan.recipe_set)
     except (OSError, FileExistsError) as e:
         result.messages.append(f"refused: backup failed: {e}")
         return result
     result.backup_id = info.id
+    result.backup_bytes = info.stored_bytes
 
     buf = bytearray(data)
     for a in plan.ready:
@@ -304,14 +316,14 @@ def restore(exe: Path, backup_id: str | None = None, *, confirm: bool = False,
     if info is None:
         return False, f"backup id not found: {backup_id}"
     if not info.exists:
-        return False, "backup files missing (.bin or .json)"
+        return False, "backup files missing (.json or .bin)"
 
     current = exe.read_bytes()
     if info.patched_sha256 and sha256(current) != info.patched_sha256 and not force:
         return False, ("current binary does not match this backup's patched hash "
                        "(another patch or upgrade happened); use force=True to override")
     try:
-        pristine = read_bin(info)
+        pristine = read_pristine(exe, info)
     except (OSError, ValueError) as e:
         return False, str(e)
     if len(pristine) != info.size:

@@ -1,0 +1,136 @@
+# -*- coding: utf-8 -*-
+"""Console-only, three-number assembly flow.
+
+This is what the double-clickable launcher calls. It answers exactly three
+questions and nothing else:
+
+1. how many recipes matched and can be applied
+2. what percentage of the rule set that is
+3. apply everything now? (Y/n)
+
+No window, no tables, no per-recipe listing -- ``status``/``plan`` still exist
+for anyone who wants the detail.
+"""
+from __future__ import annotations
+
+import sys
+
+from .backup import list_backups
+from .engine import MISSING, Plan, apply_plan
+from .recipes import RecipeSet
+
+RULE = "=" * 64
+THIN = "-" * 64
+
+
+def _human(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / 1024 / 1024:.1f} MB"
+
+
+def _pct(part: int, whole: int) -> str:
+    if whole <= 0:
+        return "0%"
+    value = part * 100.0 / whole
+    if value >= 99.95:
+        return "100%"
+    return f"{value:.0f}%"
+
+
+def estimate_backup_bytes(plan: Plan) -> int:
+    """Rough size of a compact backup: the slot bytes, base64, plus JSON overhead."""
+    payload = sum(len(a.original) for a in plan.ready)
+    return int(payload * 4 / 3) + 1200
+
+
+def render(plan: Plan, rs: RecipeSet) -> str:
+    total = len(rs.enabled)
+    ready = plan.ready
+    applied = plan.applied
+    missing = [a for a in plan.actions if a.status == MISSING]
+    matched = len(ready) + len(applied)
+
+    lines = [
+        RULE,
+        "  Antigravity 提示词补丁 · 一键装配",
+        RULE,
+        f"  目标     {plan.exe}",
+        f"  版本     {plan.product_version}          大小 {plan.exe_size / 1024 / 1024:.1f} MB",
+        f"  规则集   {rs.name}（启用 {total} / 共 {len(rs.recipes)}）",
+        THIN,
+        f"  已匹配   {matched} / {total}        匹配率 {_pct(matched, total)}",
+        f"  可执行   {len(ready)} 条",
+        f"  已装配   {len(applied)} 条",
+        f"  未匹配   {len(missing)} 条",
+        THIN,
+    ]
+    if ready:
+        lines.append(f"  备份     约 {_human(estimate_backup_bytes(plan))}"
+                     "（只存被替换的字节，不复制整份 exe）")
+    else:
+        backups = list_backups(plan.exe)
+        if backups:
+            lines.append(f"  备份     {len(backups)} 份，共 "
+                         f"{_human(sum(b.stored_bytes for b in backups))}")
+    lines.append("  还原     python agy_patcher.py restore --yes")
+    lines.append(RULE)
+    return "\n".join(lines)
+
+
+def _ask(question: str) -> bool:
+    """Y/n prompt. Non-interactive stdin defaults to no."""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            print(f"  {question} > 非交互环境，跳过。加 --yes 可直接装配。")
+            return False
+    except (AttributeError, ValueError):
+        return False
+    try:
+        answer = input(f"  {question} ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer in ("", "y", "yes", "是")
+
+
+def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> int:
+    print(render(plan, rs))
+
+    blocking = plan.blocking
+    if blocking:
+        print(f"  [X] {len(blocking)} 条规则无法安全写入：")
+        for a in blocking[:5]:
+            print(f"      {a.recipe_id}  {a.message[:70]}")
+        if len(blocking) > 5:
+            print(f"      ... 另有 {len(blocking) - 5} 条")
+        print("      未改动任何字节。")
+        return 1
+
+    if not plan.ready:
+        if plan.applied:
+            print("  [OK] 已经装配完成，无需重复操作。")
+            print("       如需还原：python agy_patcher.py restore --yes")
+            return 0
+        print("  [X] 没有可写入的规则，可能规则集与当前版本不匹配。")
+        print("      未改动任何字节。先跑 `python agy_patcher.py drift` 定位新锚点。")
+        return 1
+
+    if not assume_yes and not _ask("是否现在一键装配？[Y/n]"):
+        print("  已取消，未改动任何字节。")
+        return 2
+
+    print("  装配中 ...")
+    result = apply_plan(exe, data, plan, confirm=True)
+    if not result.ok:
+        for m in result.messages:
+            print("  [X] " + m)
+        return 1
+
+    print(f"  [OK] {result.written} 条已写入，逐条读回校验通过")
+    print(f"       备份 {result.backup_id}（{_human(result.backup_bytes)}）")
+    print("       重启 Antigravity 后生效")
+    print("       如需还原：python agy_patcher.py restore --yes")
+    return 0

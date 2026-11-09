@@ -188,9 +188,21 @@ python agy_patcher.py apply --exe "D:\对方\resources\bin\language_server.exe" 
 **每条规则实际写入的完整字节**（原文 vs 新文 vs 填充空格）见
 [docs/PATCH-DIFF-2.29.0.md](docs/PATCH-DIFF-2.29.0.md)，由真实 exe 逐字节生成。
 
-Windows 双击 `scripts/启动.bat` 直接进桌面 GUI（顶部集中了所有可配置项）。Linux/macOS 用 `scripts/run.sh`。GUI 里单击第一列 `☑/☐` 即可开关单条规则。
+Windows **双击根目录的 `启动.bat`** 即可，控制台模式，只有三个数字：
 
-脚本默认用 `py -3`（Windows Python Launcher）；它会先探测 `tkinter`，**若当前解释器不带 tkinter 会自动降级为只读 `status` 模式**并打印说明，不会白屏。CLI 完全不依赖 tkinter。
+- **已匹配** 17 / 17，**匹配率 100%**
+- **可执行** / **已装配** / **未匹配** 各多少条
+- **是否现在一键装配？[Y/n]** —— 回车即装配，写入前自动备份
+
+备份只存被替换掉的字节（`ranges` 模式），一次完整装配约 **6 KB**，不是整份 exe 的 179 MB。还原依旧是逐字节校验后写回：
+
+```bash
+python agy_patcher.py restore --yes         # 还原到装配前
+python agy_patcher.py backups               # 看备份占用
+python agy_patcher.py backups --prune --yes # 只留最新 1 份
+```
+
+需要逐条明细时再用 `status` / `plan`；桌面 GUI 仍然可用（`python agy_patcher.py gui`），但不是必须。Linux/macOS 用 `scripts/run.sh`。
 
 如果自动发现找不到二进制：
 
@@ -393,8 +405,9 @@ agy-prompt-patcher/
 │   ├── 验证探针.md            # 部署前后分阶段验证流程
 │   ├── 提示词开发规范.md       # 怎么写提示词 / 规则 / 验证
 │   └── 差距分析-对照WorkBuddy.md
-├── tools/                    # gen_recipes.py / gen_diff_doc.py / plan_vetting.py
-├── scripts/                  # 启动脚本（顶部集中配置项）
+├── 启动.bat                  # 双击这个：控制台一键装配（纯 ASCII + CRLF）
+├── tools/                    # gen_recipes / gen_diff_doc / plan_vetting / check_launcher
+├── scripts/                  # 推送 GitHub 的 bat/ps1、Linux/macOS 的 run.sh
 └── tests/                    # 99 个单元测试，不碰真实安装
 ```
 

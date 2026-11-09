@@ -40,7 +40,8 @@ from agypatch.config import (  # noqa: E402
 from agypatch.engine import (AMBIGUOUS, APPLIED, MISSING, READY, apply_plan,  # noqa: E402
                              build_plan, restore)
 from agypatch.recipes import RecipeError, load_recipes  # noqa: E402
-from agypatch.backup import list_backups  # noqa: E402
+from agypatch.backup import list_backups, prune_backups  # noqa: E402
+from agypatch import quick as quick_flow  # noqa: E402
 from agypatch.doctor import render as render_doctor, run_doctor  # noqa: E402
 from agypatch import inject as l0  # noqa: E402
 from agypatch.preflight import render as render_preflight, run_preflight  # noqa: E402
@@ -122,6 +123,11 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_quick(args) -> int:
+    exe, data, rs, plan = make_plan(args)
+    return quick_flow.run(exe, data, rs, plan, assume_yes=args.yes)
+
+
 def cmd_plan(args) -> int:
     _exe, _data, _rs, plan = make_plan(args)
     print("=" * 96)
@@ -177,9 +183,23 @@ def cmd_backups(args) -> int:
     if not items:
         print("  暂无备份。")
         return 0
-    print(f"  {'ID':<34}{'创建时间':<22}{'大小':>12}{'补丁数':>8}  已记录 patched hash")
+    print(f"  {'ID':<34}{'创建时间':<22}{'占用':>10}{'补丁数':>8}  模式")
     for b in items:
-        print(f"  {b.id:<34}{b.created[:19]:<22}{b.size:>12}{b.patches:>8}  {'是' if b.patched_sha256 else '否'}")
+        print(f"  {b.id:<34}{b.created[:19]:<22}{b.stored_bytes:>10,}{b.patches:>8}  {b.mode}")
+    total = sum(b.stored_bytes for b in items)
+    print(f"\n  合计 {len(items)} 份，占用 {total:,} B（{total / 1024 / 1024:.1f} MB）")
+
+    if args.prune:
+        if not args.yes:
+            print("\n  [X] prune 会删除旧备份，必须显式加 --yes。")
+            return 2
+        removed, freed = prune_backups(exe, keep=args.keep)
+        if not removed:
+            print(f"  无需清理（保留 {args.keep} 份）。")
+            return 0
+        print(f"  已删除 {len(removed)} 份旧备份，释放 {freed:,} B"
+              f"（{freed / 1024 / 1024:.1f} MB）")
+        print(f"  保留最新 {args.keep} 份：{', '.join(b.id for b in list_backups(exe))}")
     return 0
 
 
@@ -379,6 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("inject-restore", cmd_inject_restore, "L0 还原：剥离标记块或从永久备份恢复（--yes 才写）"),
         ("auto", cmd_auto, "双层一键静默部署（L0 注入 → L3 补丁；必须 --yes）"),
         ("status", cmd_status, "L3 只读总览：二进制信息 + 每条规则命中状态"),
+        ("quick", cmd_quick, "一键装配：匹配数 / 匹配率 / 确认后自动备份写入"),
         ("plan", cmd_plan, "L3 只读预览：逐条列出将要写入的原文/新文"),
         ("apply", cmd_apply, "L3 应用补丁（必须 --yes；自动备份 + 读回校验）"),
         ("restore", cmd_restore, "L3 从备份还原出厂字节（必须 --yes）"),
@@ -392,7 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
             common(sp)
         if name in l0_cmds:
             l0_common(sp)
-        if name in ("apply", "inject", "inject-restore", "auto"):
+        if name in ("apply", "quick", "inject", "inject-restore", "auto"):
             sp.add_argument("--yes", action="store_true", help="确认写入")
         if name in ("inject", "auto"):
             sp.add_argument("--position", choices=("append", "prepend"), default="append",
@@ -401,6 +422,10 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--yes", action="store_true", help="确认还原")
             sp.add_argument("--id", help="指定备份 ID（默认最新）")
             sp.add_argument("--force", action="store_true", help="忽略 patched hash 不匹配")
+        if name == "backups":
+            sp.add_argument("--prune", action="store_true", help="清理旧备份，只保留最新 --keep 份")
+            sp.add_argument("--keep", type=int, default=1, help="保留份数（默认 1）")
+            sp.add_argument("--yes", action="store_true", help="确认删除")
         if name in ("doctor", "scan", "preflight"):
             sp.add_argument("--json", action="store_true", help="输出 JSON 便于脚本消费")
         sp.set_defaults(func=fn)
