@@ -213,6 +213,26 @@ python agy_patcher.py backups --prune --yes      # 清冗余，基线不受影�
 [Release `factory-2.29.0`](https://github.com/uernamezzj/agy-prompt-patcher/releases/tag/factory-2.29.0)
 取回原始二进制（187,342,336 B，SHA256 `c98e7c33…`）。
 
+### 一键还原（双击 `一键还原.bat`）
+
+装完不满意，双击根目录的 `一键还原.bat` 就能退回出厂：
+
+- 显示 **L3 状态**（已装配 `sha 0e3cc553…` 还是"已经是出厂状态"）、**还原到**哪份出厂基线、
+  该备份实际占多少空间
+- 显示 **L0 提示词** 有几个通道已注入，会一并清除
+- 问 **是否现在还原？[Y/n]**；确认后 L3 从出厂基线重建二进制并核对 SHA256，
+  L0 剥离标记块（有永久备份则整份逐字节还原，不碰你的原文）
+
+两条硬约束：Antigravity 还在运行时直接拦下（**零写入**）；出厂基线永不删除，所以还原可以
+重复执行，也可以随时再双击 `启动.bat` 装回去。已经是出厂状态时再跑一次只是打印一行
+「当前就是出厂状态」，不动任何字节。
+
+```bash
+python agy_patcher.py undo --yes                   # 同一套流程的命令行写法
+python agy_patcher.py undo --all-workspaces --yes  # 连 Antigravity 最近打开过的所有工作区一起清
+python agy_patcher.py undo --scope global --yes    # 只清全局 UserRules，不碰项目
+```
+
 需要逐条明细时再用 `status` / `plan`；桌面 GUI 仍然可用（`python agy_patcher.py gui`），但不是必须。Linux/macOS 用 `scripts/run.sh`。
 
 如果自动发现找不到二进制：
@@ -238,6 +258,7 @@ L0 通道可用 `--scope global|project|all`、`--workspace <目录>`、`--paylo
 | `--all-workspaces` | L0 | 参数 | 用于 `scan/inject/inject-restore/auto/preflight`：从 `storage.json` 只读发现 IDE 最近工作区并广播项目通道；`doctor` / `verify_deployment.py` 默认验同一批 |
 | `inject-restore [--yes]` | L0 | `--yes` 才写 | 剥离标记块或从永久备份还原 |
 | `auto --yes` | L0+L3 | **写** | 双层一键静默部署，退出码 0/1/2 |
+| `undo [--yes]` | L0+L3 | `--yes` 才写 | **一键还原**：二进制回出厂（哈希校验）+ 剥离提示词注入；0=已还原/无需 1=失败 2=未确认 |
 | `doctor [--json]` | 全部 | 只读 | **六层自检**：二进制 / 规则集 / 计划 / 运行时 / L3 落地 / L0 落地 |
 | `status` | L3 | 只读 | 二进制版本 / 大小 / SHA256 / 槽数 + 每条规则命中状态 |
 | `plan` | L3 | 只读 | 逐条列出 `READY` 项的偏移、槽长、原文、新文、填充字节数 |
@@ -418,9 +439,10 @@ agy-prompt-patcher/
 │   ├── 提示词开发规范.md       # 怎么写提示词 / 规则 / 验证
 │   └── 差距分析-对照WorkBuddy.md
 ├── 启动.bat                  # 双击这个：控制台一键装配（纯 ASCII + CRLF）
+├── 一键还原.bat              # 双击这个：退回出厂状态（纯 ASCII + CRLF）
 ├── tools/                    # gen_recipes / gen_diff_doc / plan_vetting / check_launcher
 ├── scripts/                  # 推送 GitHub 的 bat/ps1、Linux/macOS 的 run.sh
-└── tests/                    # 99 个单元测试，不碰真实安装
+└── tests/                    # 137 个单元测试，不碰真实安装
 ```
 
 ---
@@ -431,7 +453,7 @@ agy-prompt-patcher/
 python -m unittest discover -s tests -v
 ```
 
-**99 个测试全通过**。测试全部使用内存中的合成字节和临时文件，不会读取或修改本机 Antigravity 安装。
+**137 个测试全通过**。测试全部使用内存中的合成字节和临时文件，不会读取或修改本机 Antigravity 安装。
 
 ---
 

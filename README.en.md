@@ -149,11 +149,15 @@ python agy_patcher.py restore --yes
 > and L3 is skipped — quit the client and run `apply --yes` separately.
 > Exit-code contract for agents/CI: `0` success / `1` failure / `2` unconfirmed.
 
-Windows: double-click `scripts/启动.bat` for the desktop GUI. Linux/macOS:
-`scripts/run.sh`. The GUI toggles individual recipes via the first column.
-The launcher probes for `tkinter` and falls back to read-only `status` if the
-interpreter lacks it, so double-clicking never produces a blank window. The CLI
-never needs tkinter.
+Windows: double-click **`启动.bat`** in the repo root for the console flow
+(three numbers, then Y/n), or **`一键还原.bat`** to go back to the shipping
+build — L3 rebuilt from the permanent factory backup with SHA256 verification,
+L0 matrix stripped. Restore is idempotent and refuses to write while the client
+is running. Linux/macOS: `scripts/run.sh`.
+
+The desktop GUI is still available via `python agy_patcher.py gui` (it toggles
+individual recipes via the first column) but is not required; neither launcher
+needs tkinter.
 
 If auto-discovery cannot find the binary:
 

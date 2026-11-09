@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.0] - 2026-11-09 — double-click in, double-click out
+
+### Added
+
+- **`一键还原.bat`** (repo root, ASCII + CRLF): one-click restore of both
+  layers — L3 rebuilt from the permanent factory backup with SHA256
+  verification, L0 matrix stripped from every channel. Idempotent: on a
+  shipping binary it only prints "already factory" and writes nothing.
+- `agypatch/undo.py` + `agy_patcher.py undo [--yes]`: the same flow from the
+  command line. Exit codes 0 = restored / nothing to do, 1 = failed,
+  2 = not confirmed. Works even when `language_server.exe` cannot be located,
+  in which case only the prompt layer is touched.
+- `tests/test_undo.py` (10 cases): byte-exact restore, second-run
+  idempotence, refusal without a baseline, cancelled confirmation, process
+  guard, CLI flag forwarding.
+
+### Changed
+
+- `tools/check_launcher.py` now guards both root launchers, so a stray
+  non-ASCII byte or LF line ending in `一键还原.bat` fails CI before release.
+
 ## [0.3.1] - 2026-11-08 — single-model scope lock
 
 ### Scope

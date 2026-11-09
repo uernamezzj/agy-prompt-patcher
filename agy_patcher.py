@@ -43,6 +43,7 @@ from agypatch.recipes import RecipeError, load_recipes  # noqa: E402
 from agypatch.backup import (find_baseline, list_backups, prune_backups,  # noqa: E402
                              read_pristine, sha256)
 from agypatch import quick as quick_flow  # noqa: E402
+from agypatch import undo as undo_flow  # noqa: E402
 from agypatch.doctor import render as render_doctor, run_doctor  # noqa: E402
 from agypatch import inject as l0  # noqa: E402
 from agypatch.preflight import render as render_preflight, run_preflight  # noqa: E402
@@ -127,6 +128,21 @@ def cmd_status(args) -> int:
 def cmd_quick(args) -> int:
     exe, data, rs, plan = make_plan(args)
     return quick_flow.run(exe, data, rs, plan, assume_yes=args.yes)
+
+
+def cmd_undo(args) -> int:
+    """One-click restore: L3 back to factory bytes, L0 matrix stripped."""
+    # Unlike every other command this one still works when the binary cannot be
+    # located -- the prompt-matrix channels are independent of the install tree.
+    exe = discover_exe(args.exe)
+    return undo_flow.run(
+        exe,
+        scope=args.scope,
+        workspace=args.workspace,
+        include_gemini=args.include_gemini,
+        all_workspaces=args.all_workspaces,
+        assume_yes=args.yes,
+    )
 
 
 def cmd_plan(args) -> int:
@@ -423,6 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "交付他人: audit（目标审核）/ drift（版本漂移定位），均只读\n"
                 "L3 二进制层: status / plan / apply --yes / restore --yes / backups\n"
                 "双层一键: auto --yes   (退出码 0=成功 1=失败 2=未确认)\n"
+                "一键还原: undo --yes   (二进制回出厂 + 清除提示词注入)\n"
                 "自检与界面: doctor / recipes / gui\n"
                 "部署后验证: python agy_patcher.py doctor  →  docs/验证探针.md\n"
                 "升级后先跑: python tools/gen_recipes.py --report-only"),
@@ -444,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--include-gemini", action="store_true",
                         help="同时处理 ~/.gemini/GEMINI.md（仅当文件已存在）")
 
-    l0_cmds = ("scan", "inject", "inject-restore", "auto", "preflight")
+    l0_cmds = ("scan", "inject", "inject-restore", "auto", "preflight", "undo")
     for name, fn, helptext in (
         ("preflight", cmd_preflight, "部署前只读总闸：GO / NO-GO（退出码 0/1）"),
         ("scan", cmd_scan, "L0 只读雷达：通道存在性 / 注入状态 / 预算用量"),
@@ -453,6 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("auto", cmd_auto, "双层一键静默部署（L0 注入 → L3 补丁；必须 --yes）"),
         ("status", cmd_status, "L3 只读总览：二进制信息 + 每条规则命中状态"),
         ("quick", cmd_quick, "一键装配：匹配数 / 匹配率 / 确认后自动备份写入"),
+        ("undo", cmd_undo, "一键还原：二进制回到出厂 + 清除提示词注入（显示状态 → 确认）"),
         ("plan", cmd_plan, "L3 只读预览：逐条列出将要写入的原文/新文"),
         ("apply", cmd_apply, "L3 应用补丁（必须 --yes；自动备份 + 读回校验）"),
         ("restore", cmd_restore, "L3 从备份还原出厂字节（--factory 直接回出厂；必须 --yes）"),
@@ -467,7 +485,7 @@ def build_parser() -> argparse.ArgumentParser:
             common(sp)
         if name in l0_cmds:
             l0_common(sp)
-        if name in ("apply", "quick", "inject", "inject-restore", "auto"):
+        if name in ("apply", "quick", "inject", "inject-restore", "auto", "undo"):
             sp.add_argument("--yes", action="store_true", help="确认写入")
         if name in ("inject", "auto"):
             sp.add_argument("--position", choices=("append", "prepend"), default="append",
