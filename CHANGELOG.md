@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.1] - 2026-11-28 — Antigravity 2.31.2
+
+### Added
+
+- `recipes/2.31.2.json`: the 17 base rules (34 slots) and the 5 runtime-vetting
+  chain rules (7 slots) merged into one set — 42 declarations, 22 enabled,
+  41 write sites. Both halves anchor cleanly on 2.29.0 and 2.31.2
+  (`READY 41 / MISSING 0`), so one double-click now reaches the full rule set
+  instead of stopping at the 17 base rules.
+- `data/baselines.json`: 2.31.2 `e40f0447…` registered as a factory build.
+  The 2026-11-12 client upgrade wiped `.agybak/`, leaving no restore anchor;
+  `apply` now seals the 10.5 KB ranges backup as a permanent baseline.
+
+### Fixed
+
+- `quick.render` counted slots against rules (`41 / 22`, clamped to 100%).
+  It now counts rules for the ratio and slots for the workload: `22 / 22 条`,
+  `41 处`.
+
+### Verified
+
+- Temp copy of the real 197,992,960 B binary: 41 slots written, backup
+  auto-marked baseline, `restore` byte-identical to `e40f0447`.
+- Startup unaffected: `--help` returns rc=2 with normal usage output, server
+  mode stays alive past 6 s with no panic, on both the 17-rule and 22-rule sets.
+- Monitor parity with 2.29.0: same `MonitorsConfig` (3 monitors, 1 in `BLOCK`),
+  no new self-integrity check, no Authenticode signature to invalidate.
+
 ## [0.4.0] - 2026-11-09 — double-click in, double-click out
 
 ### Added

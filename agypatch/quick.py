@@ -17,7 +17,7 @@ import sys
 
 from . import engine as _engine
 from .backup import factory_shas, find_baseline, list_backups
-from .engine import MISSING, Plan, apply_plan
+from .engine import APPLIED, MISSING, READY, Plan, apply_plan
 from .recipes import RecipeSet
 
 RULE = "=" * 64
@@ -52,7 +52,10 @@ def render(plan: Plan, rs: RecipeSet) -> str:
     ready = plan.ready
     applied = plan.applied
     missing = [a for a in plan.actions if a.status == MISSING]
-    matched = len(ready) + len(applied)
+    # A rule can own several slots (network bans repeat ~14 times), so count
+    # rules for the percentage and slots for the work: "22 / 22, 41 slots".
+    ok_rules = {a.recipe_id for a in plan.actions if a.status in (READY, APPLIED)}
+    matched = len(ok_rules)
 
     lines = [
         RULE,
@@ -62,10 +65,10 @@ def render(plan: Plan, rs: RecipeSet) -> str:
         f"  版本     {plan.product_version}          大小 {plan.exe_size / 1024 / 1024:.1f} MB",
         f"  规则集   {rs.name}（启用 {total} / 共 {len(rs.recipes)}）",
         THIN,
-        f"  已匹配   {matched} / {total}        匹配率 {_pct(matched, total)}",
-        f"  可执行   {len(ready)} 条",
-        f"  已装配   {len(applied)} 条",
-        f"  未匹配   {len(missing)} 条",
+        f"  已匹配   {matched} / {total} 条      匹配率 {_pct(matched, total)}",
+        f"  可执行   {len(ready)} 处",
+        f"  已装配   {len(applied)} 处",
+        f"  未匹配   {len({a.recipe_id for a in missing})} 条",
         THIN,
     ]
     if ready:

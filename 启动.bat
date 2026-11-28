@@ -22,7 +22,7 @@ rem AGY_EXE : leave EMPTY for auto-discovery, or set the full path of
 rem           language_server.exe when Antigravity is installed somewhere odd
 set "AGY_EXE="
 rem AGY_RECIPES : rule set file, relative to this folder
-set "AGY_RECIPES=recipes\2.29.0.json"
+set "AGY_RECIPES=recipes\2.31.2.json"
 rem --------------------------------------------------------------------------
 
 cd /d "%~dp0"
