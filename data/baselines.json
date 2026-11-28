@@ -2,6 +2,14 @@
   "schema": 1,
   "builds": [
     {
+      "label": "Antigravity 2.31.2 · win-x64 · factory",
+      "product_version": "2.31.2",
+      "size": 197992960,
+      "sha256": "e40f0447109c43ece15e7025ca0864a138e0e16cb8864d4ccf64a00512a99e1a",
+      "path": "resources/bin/language_server.exe",
+      "note": "未打补丁的出厂构建（2026-11-12 客户端升级所得）。17 条基础规则与 5 条链式规则在此版本上锚点全部命中，apply 会把它存成永不清理的出厂基线。"
+    },
+    {
       "label": "Antigravity 2.29.0 · win-x64 · factory",
       "product_version": "2.29.0",
       "size": 187342336,
