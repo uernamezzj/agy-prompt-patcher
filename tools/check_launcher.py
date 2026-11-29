@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHERS = [ROOT / "启动.bat", ROOT / "一键还原.bat",
-             ROOT / "scripts" / "推送GitHub.bat"]
+             ROOT / "一键增强部署.bat", ROOT / "scripts" / "推送GitHub.bat"]
 
 
 def check(path: Path) -> list[str]:

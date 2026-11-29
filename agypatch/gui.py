@@ -108,11 +108,13 @@ class App:
 
     def load_recipe_list(self) -> None:
         files = sorted(RECIPES_DIR.glob("*.json"))
-        self.recipe_box["values"] = [p.name for p in files]
+        names = [p.name for p in files]
+        self.recipe_box["values"] = names
         if self.recipes_arg:
             self.recipe_var.set(Path(self.recipes_arg).name)
         elif files and not self.recipe_var.get():
-            self.recipe_var.set(files[-1].name)
+            default_name = "2.31.2.json" if "2.31.2.json" in names else files[-1].name
+            self.recipe_var.set(default_name)
 
     def selected_recipe_path(self) -> Path:
         if self.recipes_arg:

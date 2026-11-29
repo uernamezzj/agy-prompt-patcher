@@ -113,6 +113,39 @@ class VerifyBinaryTests(unittest.TestCase):
         self.assertIn("独立部署校验", text)
         self.assertIn("全部通过", text)
 
+    def test_ranges_compact_backup_passes_and_detects_gap_flip(self):
+        import base64
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "language_server.exe"
+            bakdir = root / ".agybak"
+            bakdir.mkdir()
+            bid = "20261129-000000-abcdef123456"
+            manifest = {
+                "schema": 2, "id": bid, "created": "2026-11-29T00:00:00",
+                "exe_name": exe.name, "exe_dir": str(root),
+                "size": len(self.pristine), "original_sha256": _sha(self.pristine),
+                "patched_sha256": _sha(self.live), "recipe_set": "2.31.2",
+                "mode": "ranges", "patch_count": 2, "baseline": True,
+                "patches": [
+                    {"recipe_id": "a", "offset": 20, "length": len(ORIGINAL),
+                     "original_b64": base64.b64encode(ORIGINAL).decode("ascii")},
+                    {"recipe_id": "b", "offset": 120, "length": len(ORIGINAL),
+                     "original_b64": base64.b64encode(ORIGINAL).decode("ascii")},
+                ],
+            }
+            (bakdir / f"{bid}.json").write_text(json.dumps(manifest), encoding="utf-8")
+            exe.write_bytes(self.live)
+            res = vd.verify_binary(exe)
+            self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
+            self.assertEqual(res["patches"], 2)
+
+            bad = bytearray(self.live)
+            bad[80] = ord("Z")
+            exe.write_bytes(bytes(bad))
+            res_bad = vd.verify_binary(exe)
+            self.assertFalse(res_bad["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

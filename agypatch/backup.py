@@ -128,12 +128,14 @@ def create_backup(exe: Path, data: bytes, patches: list[dict], recipe_set: str,
     d.mkdir(parents=True, exist_ok=True)
     digest = sha256(data)
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    bid = f"{stamp}-{digest[:12]}"
+    base_bid = f"{stamp}-{digest[:12]}"
+    bid = base_bid
+    suffix = 2
+    while (d / f"{bid}.bin").exists() or (d / f"{bid}.json").exists():
+        bid = f"{base_bid}-{suffix}"
+        suffix += 1
     bin_path = d / f"{bid}.bin"
     manifest_path = d / f"{bid}.json"
-
-    if bin_path.exists() or manifest_path.exists():
-        raise FileExistsError(f"backup already exists: {bid}")
 
     ranges: list[dict] = []
     compact_ok = bool(compact and patches)
@@ -287,7 +289,15 @@ def prune_backups(exe: Path, keep: int = 1,
     """
     backups = list_backups(exe)
     if protect_baseline:
-        candidates = [b for b in backups if not b.is_baseline]
+        protected_ids: set[str] = set()
+        seen_shas: set[str] = set()
+        for b in backups:
+            if b.is_baseline and b.exists:
+                key = b.original_sha256.lower() or b.id
+                if key not in seen_shas:
+                    seen_shas.add(key)
+                    protected_ids.add(b.id)
+        candidates = [b for b in backups if b.id not in protected_ids]
     else:
         candidates = backups
     removed: list[str] = []

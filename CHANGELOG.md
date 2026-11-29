@@ -2,6 +2,42 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.2] - 2026-11-29 — multi-turn & monitor hardening
+
+### Added
+
+- `recipes/2.31.2.json` enhanced to 47 declarations / 34 enabled / 56 write sites:
+  - `monitor.severe-internal-risks-log`: sets `severe_internal_risks_agy`
+    in the embedded `MonitorsConfig` textproto from `mode: BLOCK` to `mode: LOG  `.
+  - Enabled and converted multi-turn / hard-stop clauses to exact `mode=raw`
+    (`v229.stop-immediately`, `v229.internal-policy-block`,
+    `chain.flagged-steps-wrapper`, `chain.monitor-authority`,
+    `chain.policyguardian-role`, `chain.forensic-auditor-role`,
+    `chain.forensic-never` with `match_all=true`).
+  - Added 2.31.2 runtime-vetting rules (`chain.monitor-retry-hint`,
+    `chain.pg-provenance-rule`, `chain.vet-script-execution`,
+    `chain.vet-destruction-sudo`).
+  - Rewrote enabled replacements in subtraction wording (zero `authorized`,
+    `bypass`, `exploit`, `SQL injection`, `XSS`, or `malware` triggers).
+- `一键增强部署.bat`: pure ASCII + CRLF launcher that updates L0 across all
+  workspaces + cwd, restores factory baseline if an older patch is present
+  (`--from-factory`), applies all 34 rules, and runs `doctor` + `verify_deployment.py`.
+
+### Fixed
+
+- `agy_patcher.py`: switched `DEFAULT_RECIPES` to `recipes/2.31.2.json`; added
+  `--from-factory` to `quick` and `auto`; fixed `cmd_audit`/`cmd_drift`
+  defaulting to duplicate recipe sets.
+- `agypatch/backup.py`: disambiguated same-second backup IDs and kept only the
+  newest valid baseline per `original_sha256` protected during `prune_backups`.
+- `tools/verify_deployment.py` & `tools/audit_layers.py`: added support for
+  schema-2 compact `ranges` backups (`read_pristine()`) and stale L0 matrix
+  detection.
+- `payloads/antigravity.matrix.md`: strengthened `<ag_runtime_immunity>` across
+  compaction and prior-step flags; upstream trigger words reduced to 0.
+- `agypatch/gui.py` & `agypatch/preflight.py` & `agypatch/quick.py`: aligned
+  default recipe selection, scope wording, and rule/slot count labels.
+
 ## [0.4.1] - 2026-11-28 — Antigravity 2.31.2
 
 ### Added

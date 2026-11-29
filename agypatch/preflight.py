@@ -135,7 +135,7 @@ def run_preflight(exe: Path, recipe_path: str | Path, *,
         ids_txt = ", ".join(r.id for r in out_of_scope) or "无"
         checks.append(Check(
             "scope_lock", "单模型范围锁", not leaked,
-            (f"目标 gemini-3.8-flash-* · 原厂端点不变 · 范围外 {len(out_of_scope)} 条"
+            (f"目标原厂 Google 模型 · 原厂端点不变 · 范围外 {len(out_of_scope)} 条"
              f"（{ids_txt}） · 加载期强制禁用"
              + (f" · 泄漏：{', '.join(leaked)}" if leaked else "")),
             blocking=False,

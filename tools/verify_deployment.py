@@ -27,6 +27,7 @@ Exit code: 0 = all checks pass, 1 = discrepancy found.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -38,7 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agypatch import inject as l0  # noqa: E402
-from agypatch.backup import list_backups  # noqa: E402
+from agypatch.backup import list_backups, read_pristine  # noqa: E402
 from agypatch.config import discover_exe  # noqa: E402
 
 
@@ -65,7 +66,11 @@ def verify_binary(exe: Path) -> dict:
         return out
     info = backups[0]
     manifest = json.loads(info.manifest_path.read_text(encoding="utf-8"))
-    pristine = info.bin_path.read_bytes()
+    try:
+        pristine = info.bin_path.read_bytes() if info.bin_path.is_file() else read_pristine(exe, info)
+    except (OSError, ValueError) as e:
+        add("出厂备份可读", False, str(e))
+        return out
     live = exe.read_bytes()
     patches = manifest.get("patches") or []
 
@@ -77,9 +82,13 @@ def verify_binary(exe: Path) -> dict:
         f"manifest {info.patched_sha256[:16]}... vs live {_sha(live)[:16]}...")
 
     # ---- sort patch ranges, detect overlap, then compare every gap ----------
-    ranges = sorted((int(p["offset"]), int(p["length"]),
-                     p["original"].encode("ascii"), p["new"].encode("ascii"),
-                     p["recipe_id"]) for p in patches)
+    def _decode_patch(p: dict):
+        orig = (base64.b64decode(p["original_b64"].encode("ascii"))
+                if "original_b64" in p else p["original"].encode("ascii"))
+        new = p["new"].encode("ascii") if "new" in p else None
+        return (int(p["offset"]), int(p["length"]), orig, new, str(p.get("recipe_id") or ""))
+
+    ranges = sorted(_decode_patch(p) for p in patches)
     overlap = any(ranges[i][0] + ranges[i][1] > ranges[i + 1][0]
                   for i in range(len(ranges) - 1))
     add("补丁区间互不重叠", not overlap, f"{len(ranges)} 个区间")
@@ -106,14 +115,25 @@ def verify_binary(exe: Path) -> dict:
     bad_patch = []
     diff_bytes = 0
     for off, length, orig, new, rid in ranges:
-        if length != len(new):
-            bad_patch.append(f"{rid}: 长度 {length} != new {len(new)}")
-            continue
-        if pristine[off:off + length] != orig:
-            bad_patch.append(f"{rid}@0x{off:x}: pristine 与记录原文不符")
-        if live[off:off + length] != new:
-            bad_patch.append(f"{rid}@0x{off:x}: live 与记录新文不符")
-        diff_bytes += sum(a != b for a, b in zip(orig, new))
+        live_slice = live[off:off + length]
+        if new is not None:
+            if length != len(new):
+                bad_patch.append(f"{rid}: 长度 {length} != new {len(new)}")
+                continue
+            if pristine[off:off + length] != orig:
+                bad_patch.append(f"{rid}@0x{off:x}: pristine 与记录原文不符")
+            if live_slice != new:
+                bad_patch.append(f"{rid}@0x{off:x}: live 与记录新文不符")
+            diff_bytes += sum(a != b for a, b in zip(orig, new))
+        else:
+            if len(orig) != length:
+                bad_patch.append(f"{rid}: 长度 {length} != orig {len(orig)}")
+                continue
+            if pristine[off:off + length] != orig:
+                bad_patch.append(f"{rid}@0x{off:x}: pristine 与记录原文不符")
+            if live_slice == orig:
+                bad_patch.append(f"{rid}@0x{off:x}: live 区间仍为原文")
+            diff_bytes += sum(a != b for a, b in zip(orig, live_slice))
     add("补丁区间逐字节读回", not bad_patch,
         "全部匹配" if not bad_patch else "; ".join(bad_patch[:4]))
 

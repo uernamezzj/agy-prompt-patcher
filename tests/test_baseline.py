@@ -123,6 +123,19 @@ class PruneTest(unittest.TestCase):
             _write_backup(exe.parent / ".agybak", "20260102-000000-bbbb", b"other", baseline=False)
             self.assertIsNone(bk.find_baseline(exe))
 
+    def test_duplicate_baseline_keeps_only_newest_per_sha(self):
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / "language_server.exe"
+            exe.write_bytes(b"x")
+            d = exe.parent / ".agybak"
+            _write_backup(d, "20260101-000000-aaaa", b"factory", baseline=True)
+            _write_backup(d, "20260102-000000-aaaa", b"factory", baseline=True)
+
+            removed, _ = bk.prune_backups(exe, keep=0)
+            self.assertEqual(removed, ["20260101-000000-aaaa"])
+            left = [b.id for b in bk.list_backups(exe)]
+            self.assertEqual(left, ["20260102-000000-aaaa"])
+
 
 class RestoreBaselineTest(unittest.TestCase):
     def test_stale_patched_hash_does_not_block_baseline(self):

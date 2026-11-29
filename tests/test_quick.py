@@ -95,6 +95,38 @@ class QuickFlowTest(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertEqual(self.exe.read_bytes(), self.data)
 
+    def test_from_factory_upgrades_when_old_patch_is_present(self):
+        from agypatch.backup import create_backup, sha256, update_patched_hash
+        import base64
+        # Create a factory baseline for synthetic binary and simulate an older patch
+        # overwriting one anchor so the current ruleset sees MISSING.
+        bl = create_backup(
+            self.exe, self.data,
+            [{"recipe_id": "old.r", "offset": 40_000, "length": 16,
+              "original_b64": base64.b64encode(self.data[40_000:40_016]).decode("ascii")}],
+            "old-set", baseline=True,
+        )
+        patched = bytearray(self.data)
+        patched[40_000:40_016] = b"OLD PATCHED DATA"
+        self.exe.write_bytes(bytes(patched))
+        update_patched_hash(bl, sha256(bytes(patched)))
+
+        old_data = self.exe.read_bytes()
+        plan = engine.build_plan(self.exe, old_data, self.rs)
+        self.assertTrue(any(a.status == engine.MISSING for a in plan.actions))
+
+        out = io.StringIO()
+        with mock.patch.object(engine, "running_processes", return_value=[]), \
+                mock.patch.object(quick, "factory_shas", return_value={sha256(self.data)}), \
+                redirect_stdout(out):
+            rc = quick.run(self.exe, old_data, self.rs, plan,
+                           assume_yes=True, from_factory=True)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn("先恢复出厂基线", out.getvalue())
+        new_plan = engine.build_plan(self.exe, self.exe.read_bytes(), self.rs)
+        self.assertFalse(any(a.status == engine.MISSING for a in new_plan.actions))
+        self.assertEqual(len(new_plan.ready), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

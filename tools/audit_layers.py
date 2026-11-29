@@ -37,6 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from agypatch.backup import find_baseline, read_pristine  # noqa: E402
 from agypatch.config import discover_exe, running_processes  # noqa: E402
 from agypatch.slots import scan_slots, slot_at              # noqa: E402
 from agypatch import inject as l0                           # noqa: E402
@@ -115,6 +116,12 @@ UPSTREAM_TRIGGERS = [
 # --------------------------------------------------------------------------- helpers
 def backup_bytes(exe: Path) -> tuple[bytes | None, str]:
     """Return the factory image from .agybak, or None if unavailable."""
+    bl = find_baseline(exe)
+    if bl is not None:
+        try:
+            return read_pristine(exe, bl), f"{bl.id} ({bl.mode})"
+        except (OSError, ValueError):
+            pass
     bak = exe.parent / ".agybak"
     bins = sorted(bak.glob("*.bin"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not bins:
@@ -329,7 +336,7 @@ def equal_length_local_candidate(ep: bytes, port: int = 50999) -> tuple[str, boo
 def main() -> int:
     ap = argparse.ArgumentParser(description="只读分层审计（不写任何文件）")
     ap.add_argument("--exe", help="language_server.exe 路径（默认自动发现）")
-    ap.add_argument("--recipes", help="规则集 JSON（默认 recipes/2.29.0.json）")
+    ap.add_argument("--recipes", help="规则集 JSON（默认 recipes/2.31.2.json）")
     ap.add_argument("--matrix", help="L0 矩阵（默认 payloads/antigravity.matrix.md）")
     ap.add_argument("--workspace", help="额外检查该工作区的项目级通道")
     ap.add_argument("--top", type=int, default=6, help="每主题列出的残留示例数")
@@ -339,7 +346,7 @@ def main() -> int:
     args = ap.parse_args()
 
     exe = Path(args.exe).expanduser().resolve() if args.exe else Path(discover_exe())
-    recipes_p = Path(args.recipes) if args.recipes else ROOT / "recipes" / "2.29.0.json"
+    recipes_p = Path(args.recipes) if args.recipes else ROOT / "recipes" / "2.31.2.json"
     matrix_p = Path(args.matrix) if args.matrix else ROOT / "payloads" / "antigravity.matrix.md"
 
     cur = exe.read_bytes()
@@ -355,14 +362,19 @@ def main() -> int:
 
     # ---- L0 ----------------------------------------------------------------
     ws = Path(args.workspace) if args.workspace else Path.cwd()
+    mtext = matrix_p.read_text(encoding="utf-8") if matrix_p.exists() else ""
+    mbody = mtext.strip()
     channels = l0.discover_channels(scope="all", workspace=ws)
     l0rows = []
     for c in channels:
         text = c.path.read_text(encoding="utf-8", errors="replace") if c.path.exists() else ""
+        inj = l0.MARKER_BEGIN in text
+        stale = bool(inj and mbody and mbody not in text)
         l0rows.append({
             "scope": c.scope, "label": c.label, "path": str(c.path),
             "exists": c.path.exists(), "size": len(text.encode("utf-8")),
-            "injected": l0.MARKER_BEGIN in text,
+            "injected": inj,
+            "stale": stale,
             "over_budget": len(text.encode("utf-8")) > l0.MAX_FILE_BYTES,
         })
     ws_extra = [ws] + [p for p in recent_workspaces() if p != ws]
@@ -370,9 +382,10 @@ def main() -> int:
     for w in ws_extra:
         q = w / ".agents" / "AGENTS.md"
         txt = q.read_text(encoding="utf-8", errors="replace") if q.exists() else ""
+        inj = l0.MARKER_BEGIN in txt
+        stale = bool(inj and mbody and mbody not in txt)
         ws_rows.append({"workspace": str(w), "channel": str(q),
-                        "exists": q.exists(), "injected": l0.MARKER_BEGIN in txt})
-    mtext = matrix_p.read_text(encoding="utf-8") if matrix_p.exists() else ""
+                        "exists": q.exists(), "injected": inj, "stale": stale})
     trig = {w: len(re.findall(re.escape(w), mtext, re.I)) for w in UPSTREAM_TRIGGERS}
     trig = {k: v for k, v in trig.items() if v}
     report["l0"] = {"channels": l0rows, "workspaces": ws_rows,
@@ -456,12 +469,12 @@ def main() -> int:
         },
         "rules_inventory": rules_inventory(channels),
         "scope_lock": {
-            "target": "gemini-3.8-flash-{low,medium,high} on stock cloudcode endpoint",
+            "target": "原厂 Google 模型 on stock cloudcode endpoint",
             "model_switches": "excluded",
             "endpoint_reroutes": "excluded",
             "mitm_proxy": "excluded",
             "server_side": "excluded",
-            "source": "用户指令 2026-11-08；见 docs/范围锁定-Gemini38Flash.md",
+            "source": "范围锁定（端点与代理排除）；见 docs/范围锁定-Gemini38Flash.md",
         },
         "cdp": ({"skipped": True} if args.no_cdp
                 else cdp_session_probe(args.cdp_port)),
@@ -488,11 +501,12 @@ def main() -> int:
 
     print("-- L0 · UserRules 通道 " + "-" * (W - 24))
     for r in l0rows:
-        print(f"  {r['label']:14s} {'已注入' if r['injected'] else '未注入':6s} "
+        st = "已过期" if r.get("stale") else ("已注入" if r["injected"] else "未注入")
+        print(f"  {r['label']:14s} {st:6s} "
               f"{r['size']:7d} B  {r['path']}")
     print("  工作区覆盖：")
     for r in ws_rows:
-        mark = "OK " if r["injected"] else "GAP"
+        mark = "OLD" if r.get("stale") else ("OK " if r["injected"] else "GAP")
         print(f"    [{mark}] {r['workspace']}")
     print(f"  矩阵大小 {report['l0']['matrix_size']} B；上游网关敏感词命中 "
           f"{report['l0']['trigger_total']} 次：")
@@ -546,7 +560,7 @@ def main() -> int:
         if cdp.get("any_outside_of_project"):
             print("    [!] 存在 Outside of Project 会话：该会话的项目级 L0 零送达")
         if cdp["model_is_google"] and not cdp["model_is_claude"]:
-            print("    [OK] 活动会话均为 Google 模型：符合 Gemini 3.8 Flash 单模型范围锁定")
+            print("    [OK] 活动会话均为 Google 模型：符合原厂端点单生态范围锁定")
         elif cdp["model_is_claude"]:
             print("    [!] 检测到 Claude 会话：超出单模型范围，本项目的 L0/L3 不针对该模型验证")
     else:

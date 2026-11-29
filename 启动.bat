@@ -53,7 +53,7 @@ if not defined PYTHON (
 )
 
 :have_python
-%PYTHON% agy_patcher.py quick --recipes "%AGY_RECIPES%" %*
+%PYTHON% agy_patcher.py quick --from-factory --recipes "%AGY_RECIPES%" %*
 echo.
 pause
 endlocal

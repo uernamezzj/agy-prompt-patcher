@@ -50,7 +50,7 @@ from agypatch.preflight import render as render_preflight, run_preflight  # noqa
 from agypatch.audit import render as render_audit, run_audit  # noqa: E402
 from agypatch.drift import diagnose, render as render_drift  # noqa: E402
 
-DEFAULT_RECIPES = RECIPES_DIR / "2.29.0.json"
+DEFAULT_RECIPES = RECIPES_DIR / "2.31.2.json"
 
 
 def resolve_exe(explicit: str | None) -> Path:
@@ -127,7 +127,11 @@ def cmd_status(args) -> int:
 
 def cmd_quick(args) -> int:
     exe, data, rs, plan = make_plan(args)
-    return quick_flow.run(exe, data, rs, plan, assume_yes=args.yes)
+    return quick_flow.run(
+        exe, data, rs, plan,
+        assume_yes=args.yes,
+        from_factory=getattr(args, "from_factory", False),
+    )
 
 
 def cmd_undo(args) -> int:
@@ -367,6 +371,17 @@ def cmd_auto(args) -> int:
         return 1
     data = exe.read_bytes()
     plan = build_plan(exe, data, rs)
+    if getattr(args, "from_factory", False):
+        bl = find_baseline(exe)
+        is_factory = sha256(data).lower() in quick_flow.factory_shas()
+        missing = [a for a in plan.actions if a.status == MISSING]
+        if bl is not None and not is_factory and (missing or plan.ready):
+            ok, msg = restore(exe, bl.id, confirm=True)
+            if not ok:
+                print(f"[X] 恢复出厂基线失败：{msg}")
+                return 1
+            data = exe.read_bytes()
+            plan = build_plan(exe, data, rs)
     result = apply_plan(exe, data, plan, confirm=True)
     print("-" * 92)
     print("  L3 二进制层")
@@ -393,8 +408,7 @@ def cmd_preflight(args) -> int:
 def cmd_audit(args) -> int:
     """Pre-delivery audit against a foreign binary. 0 = deliverable, 1 = no-go."""
     exe = resolve_exe(args.exe)
-    rps = args.recipes or [str(DEFAULT_RECIPES),
-                           str(RECIPES_DIR / "2.29.0-dynamic-chain-batch1.json")]
+    rps = args.recipes or [str(DEFAULT_RECIPES)]
     res = run_audit(exe, rps, expect_sha=args.expect_sha,
                     allow_modified=args.allow_modified,
                     allow_running=args.allow_running)
@@ -411,8 +425,7 @@ def cmd_audit(args) -> int:
 def cmd_drift(args) -> int:
     """Explain why anchors stopped matching on a new build. Read-only."""
     exe = resolve_exe(args.exe)
-    rps = args.recipes or [str(DEFAULT_RECIPES),
-                           str(RECIPES_DIR / "2.29.0-dynamic-chain-batch1.json")]
+    rps = args.recipes or [str(DEFAULT_RECIPES)]
     rows = diagnose(exe, rps, top=args.top, limit=args.limit)
     print(render_drift(rows, as_json=getattr(args, "json", False)))
     return 0 if not rows else 0
@@ -487,6 +500,9 @@ def build_parser() -> argparse.ArgumentParser:
             l0_common(sp)
         if name in ("apply", "quick", "inject", "inject-restore", "auto", "undo"):
             sp.add_argument("--yes", action="store_true", help="确认写入")
+        if name in ("quick", "auto"):
+            sp.add_argument("--from-factory", action="store_true",
+                            help="若已有旧补丁残留且存在出厂基线，先还原出厂再重装新版规则")
         if name in ("inject", "auto"):
             sp.add_argument("--position", choices=("append", "prepend"), default="append",
                             help="矩阵块位置：append 追加到末尾（默认）/ prepend 前置到开头")

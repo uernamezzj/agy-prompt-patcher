@@ -47,7 +47,7 @@ def estimate_backup_bytes(plan: Plan) -> int:
     return int(payload * 4 / 3) + 1200
 
 
-def render(plan: Plan, rs: RecipeSet) -> str:
+def render(plan: Plan, rs: RecipeSet, *, from_factory: bool = False) -> str:
     total = len(rs.enabled)
     ready = plan.ready
     applied = plan.applied
@@ -67,7 +67,7 @@ def render(plan: Plan, rs: RecipeSet) -> str:
         THIN,
         f"  已匹配   {matched} / {total} 条      匹配率 {_pct(matched, total)}",
         f"  可执行   {len(ready)} 处",
-        f"  已装配   {len(applied)} 处",
+        f"  已装配   {len(applied)} 条",
         f"  未匹配   {len({a.recipe_id for a in missing})} 条",
         THIN,
     ]
@@ -83,12 +83,16 @@ def render(plan: Plan, rs: RecipeSet) -> str:
     # The factory build is the one thing that cannot be recreated later, so its
     # state is always reported before any write.
     bl = find_baseline(plan.exe)
+    is_factory = plan.exe_sha256.lower() in factory_shas()
     if bl is not None:
         lines.append(f"  出厂版   已保留 {bl.id[:15]}…（{_human(bl.stored_bytes)}）永不清理")
-    elif plan.exe_sha256.lower() in factory_shas():
+    elif is_factory:
         lines.append("  出厂版   本次装配前自动建立并永久保留")
     else:
         lines.append("  出厂版   缺失（当前已非出厂构建，无法补建）")
+
+    if from_factory and bl is not None and not is_factory and (missing or ready):
+        lines.append(f"  重装     检测到旧补丁在位，确认后将先回出厂基线再重装全部 {total} 条规则")
 
     lines.append("  还原     python agy_patcher.py restore --factory --yes")
     lines.append(RULE)
@@ -111,8 +115,9 @@ def _ask(question: str) -> bool:
     return answer in ("", "y", "yes", "是")
 
 
-def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> int:
-    print(render(plan, rs))
+def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False,
+        from_factory: bool = False) -> int:
+    print(render(plan, rs, from_factory=from_factory))
 
     blocking = plan.blocking
     if blocking:
@@ -124,8 +129,13 @@ def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> in
         print("      未改动任何字节。")
         return 1
 
-    if not plan.ready:
-        if plan.applied:
+    missing = [a for a in plan.actions if a.status == MISSING]
+    bl = find_baseline(plan.exe)
+    is_factory = plan.exe_sha256.lower() in factory_shas()
+    needs_reset = bool(from_factory and bl is not None and not is_factory and (missing or plan.ready))
+
+    if not plan.ready and not needs_reset:
+        if plan.applied and not missing:
             print("  [OK] 已经装配完成，无需重复操作。")
             print("       如需还原：python agy_patcher.py restore --factory --yes")
             return 0
@@ -145,6 +155,18 @@ def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False) -> in
     if not assume_yes and not _ask("是否现在一键装配？[Y/n]"):
         print("  已取消，未改动任何字节。")
         return 2
+
+    if needs_reset and bl is not None:
+        print(f"  先恢复出厂基线 {bl.id} ...")
+        ok, msg = _engine.restore(exe, bl.id, confirm=True)
+        if not ok:
+            print(f"  [X] 恢复出厂基线失败：{msg}")
+            return 1
+        data = exe.read_bytes()
+        plan = _engine.build_plan(exe, data, rs)
+        if plan.blocking or not plan.ready:
+            print("  [X] 恢复出厂基线后未能生成有效补丁计划，未继续写入。")
+            return 1
 
     print("  装配中 ...")
     result = apply_plan(exe, data, plan, confirm=True)
