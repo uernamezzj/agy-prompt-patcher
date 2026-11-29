@@ -1,6 +1,11 @@
 @echo off
 rem ==========================================================================
-rem  agy-prompt-patcher  launcher -- double-click this file
+rem  agy-prompt-patcher  ONE-CLICK DEPLOY -- double-click this file
+rem
+rem  1. Checks target binary / process lock and applies L3 patch (--from-factory
+rem     resets older patches to factory baseline first) BEFORE editing L0
+rem  2. Updates L0 UserRules across global + current + all recent workspaces
+rem  3. Runs doctor + byte-exact deployment verification
 rem
 rem  ASCII ONLY, on purpose. cmd.exe mis-parses UTF-8 Chinese inside .bat
 rem  files depending on the active code page: it swallows bytes at line
@@ -53,7 +58,33 @@ if not defined PYTHON (
 )
 
 :have_python
+echo [1/3] Checking target binary and applying L3 patch (%AGY_RECIPES%)...
 %PYTHON% agy_patcher.py quick --from-factory --recipes "%AGY_RECIPES%" %*
+set "RC=%errorlevel%"
+if not "%RC%"=="0" (
+    echo.
+    pause
+    endlocal & exit /b %RC%
+)
+
 echo.
+echo [2/3] Updating L0 UserRules across all workspaces...
+%PYTHON% agy_patcher.py inject --all-workspaces --workspace "%~dp0." --yes
+set "RC=%errorlevel%"
+if not "%RC%"=="0" (
+    echo [X] L0 UserRules injection failed ^(exit %RC%^).
+    pause
+    endlocal & exit /b %RC%
+)
+
+echo.
+echo [3/3] Running read-only verification...
+set "FAIL=0"
+%PYTHON% agy_patcher.py doctor --recipes "%AGY_RECIPES%"
+if errorlevel 1 set "FAIL=1"
+%PYTHON% tools\verify_deployment.py --workspace "%~dp0."
+if errorlevel 1 set "FAIL=1"
+echo.
+if not "%FAIL%"=="0" echo [!] Verification reported warnings or failures ^(see above^).
 pause
-endlocal
+endlocal & exit /b %FAIL%

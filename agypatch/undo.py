@@ -159,6 +159,9 @@ def run(exe, *, scope: str = "all", workspace=None, include_gemini: bool = False
 
     if rc == 0:
         print()
-        print("  完成。重启 Antigravity 后生效。")
+        if exe is not None and bl is None and not already:
+            print("  部分完成：已清除 L0 提示词；L3 二进制因缺少出厂基线备份未还原。")
+        else:
+            print("  完成。重启 Antigravity 后生效。")
         print("  想再装配：双击 启动.bat")
     return rc

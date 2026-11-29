@@ -616,11 +616,16 @@ def restore(scope: str = "all", workspace: str | os.PathLike[str] | None = None,
         bak, mf = _backup_files(ch.path)
         original = ""
         meta: dict = {}
+        read_err: Exception | None = None
         if exists:
             try:
                 original, meta = read_exact(ch.path)
-            except (OSError, EncodingConflict):
+            except (OSError, EncodingConflict) as e:
+                read_err = e
                 exists = False
+        if read_err is not None and not mf.is_file():
+            rep.blocked.append(f"{ch.label}: 读取失败，无法安全还原（{read_err}）")
+            continue
         if not exists and not mf.is_file():
             rep.skipped += 1
             continue
@@ -632,9 +637,9 @@ def restore(scope: str = "all", workspace: str | os.PathLike[str] | None = None,
 
         st = ChannelStatus(scope=ch.scope, label=ch.label, path=ch.path,
                            exists=exists, size=len(original.encode("utf-8")),
-                           injected=has_block, has_backup=mf.is_file())
+                           injected=has_block, has_backup=mf.is_file() and bak.is_file())
 
-        if mf.is_file():
+        if mf.is_file() and (bak.is_file() or not has_block):
             try:
                 obj = json.loads(mf.read_text(encoding="utf-8"))
                 raw = bak.read_bytes()

@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.3] - 2026-11-29 — all-drive discovery, restore/auto fixes & launcher consolidation
+
+### Added
+
+- `agypatch/config.py`: 4-tier Windows backend discovery (explicit/env ->
+  live processes via `QueryFullProcessImageNameW`, Windows Registry `Uninstall`
+  /`DisplayIcon`/`UninstallString`/`App Paths`/protocol handlers, Start Menu &
+  Desktop `.lnk` shortcuts, standard dirs -> multi-drive breadth-first fallback
+  scan across all mounted drives & custom folders -> standalone CLI fallback).
+- `agypatch/backup.py`: chained `ranges` unwind (`_unwind_ranges_chain`) so
+  `undo` and `--from-factory` cleanly restore factory bytes even after multiple
+  incremental `apply` runs.
+- `tests/test_discovery.py` and `tests/test_restore_and_auto.py`.
+
+### Changed
+
+- Consolidated all Windows launchers down to just two root `.bat` files:
+  `启动.bat` (full L3 + L0 deploy + verification) and `一键还原.bat` (full L3 +
+  L0 restore); removed redundant `一键增强部署.bat` and `scripts/推送GitHub.bat`.
+
+### Fixed
+
+- `agy_patcher.py::cmd_auto`: pre-validates both L0 and L3 (including process
+  locks) before mutating any file, and returns `0` idempotently when L3 is
+  already up to date.
+- `agypatch/inject.py::restore`, `agypatch/undo.py`, `agypatch/gui.py`,
+  `agypatch/quick.py`, `tools/verify_deployment.py`: handled missing `.agybak`
+  fallback, CRLF/BOM backup SHA verification, GUI factory-baseline restore, and
+  explicit partial-restore warnings.
+
 ## [0.4.2] - 2026-11-29 — multi-turn & monitor hardening
 
 ### Added

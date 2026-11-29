@@ -352,16 +352,16 @@ def cmd_auto(args) -> int:
         print("    先跑只读检查：scan / plan / doctor")
         return 2
 
-    # ---- L0: plaintext UserRules, does not require the binary to be unlocked
     kw = l0_kwargs(args)
     kw["position"] = getattr(args, "position", "append")
-    rep = l0.inject(**kw, confirm=True)
-    print(l0.render_report(rep, dry_run=False))
-    if not rep.ok:
-        print("[X] L0 注入失败，已中止，未触碰二进制。")
+
+    # ---- Pre-validate L0 and L3 BEFORE mutating anything on disk -----------
+    dry_l0 = l0.inject(**kw, confirm=False)
+    if not dry_l0.ok:
+        print(l0.render_report(dry_l0, dry_run=True))
+        print("[X] L0 预检失败，未改动任何文件。")
         return 1
 
-    # ---- L3: equal-length binary patch
     try:
         exe = resolve_exe(args.exe)
         rp = resolve_recipes(args.recipes)
@@ -371,24 +371,59 @@ def cmd_auto(args) -> int:
         return 1
     data = exe.read_bytes()
     plan = build_plan(exe, data, rs)
-    if getattr(args, "from_factory", False):
-        bl = find_baseline(exe)
-        is_factory = sha256(data).lower() in quick_flow.factory_shas()
-        missing = [a for a in plan.actions if a.status == MISSING]
-        if bl is not None and not is_factory and (missing or plan.ready):
-            ok, msg = restore(exe, bl.id, confirm=True)
-            if not ok:
-                print(f"[X] 恢复出厂基线失败：{msg}")
-                return 1
-            data = exe.read_bytes()
-            plan = build_plan(exe, data, rs)
-    result = apply_plan(exe, data, plan, confirm=True)
+    missing = [a for a in plan.actions if a.status == MISSING]
+    bl = find_baseline(exe)
+    is_factory = sha256(data).lower() in quick_flow.factory_shas()
+    needs_reset = bool(
+        getattr(args, "from_factory", False)
+        and bl is not None
+        and not is_factory
+        and (missing or plan.ready)
+    )
+    already_l3 = bool(not plan.ready and not needs_reset and plan.applied and not missing)
+
+    if plan.blocking:
+        print(f"[X] L3 存在 {len(plan.blocking)} 条阻断项，未改动任何文件。")
+        return 1
+    if not already_l3 and not plan.ready and not needs_reset:
+        print("[X] L3 没有可写入的规则（可能规则集与当前版本不匹配），未改动任何文件。")
+        return 1
+    if not already_l3:
+        from agypatch.config import running_processes
+        procs = running_processes(exe)
+        if procs:
+            print("[X] Antigravity 还在运行，无法写入 L3 二进制，未改动任何文件：")
+            print("    进程：" + ", ".join(procs))
+            print("    请先完全退出 Antigravity（并检查任务管理器无 language_server 残留）后重试。")
+            return 1
+
+    # ---- L0: plaintext UserRules ------------------------------------------
+    rep = l0.inject(**kw, confirm=True)
+    print(l0.render_report(rep, dry_run=False))
+    if not rep.ok:
+        print("[X] L0 注入失败，已中止，未触碰二进制。")
+        return 1
+
+    # ---- L3: equal-length binary patch ------------------------------------
     print("-" * 92)
     print("  L3 二进制层")
+    if already_l3:
+        print("  [=] L3 二进制已处于当前规则集的最新部署状态，无需重写。")
+        print(f"\n[✓] 双层部署已是最新状态：L0 本次写入 {rep.written} 通道 · L3 {len(plan.applied)} 条规则已生效。")
+        return 0
+
+    if needs_reset and bl is not None:
+        ok, msg = restore(exe, bl.id, confirm=True)
+        if not ok:
+            print(f"  [X] 恢复出厂基线失败：{msg}")
+            return 1
+        data = exe.read_bytes()
+        plan = build_plan(exe, data, rs)
+    result = apply_plan(exe, data, plan, confirm=True)
     for m in result.messages:
         print("  " + m)
     if result.ok:
-        print(f"\n[✓] 双层部署完成：L0 写入 {rep.written} 通道 · L3 写入 {result.written} 条补丁。")
+        print(f"\n[✓] 双层部署完成：L0 写入 {rep.written} 通道 · L3 写入 {result.written} 处补丁。")
         print("    请重启 Antigravity，按 docs/验证探针.md 跑运行时探针。")
         return 0
     print("\n[!] L0 已生效，L3 未写入（多为进程仍在运行或存在阻断项）。")

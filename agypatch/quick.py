@@ -175,7 +175,10 @@ def run(exe, data, rs: RecipeSet, plan: Plan, *, assume_yes: bool = False,
             print("  [X] " + m)
         return 1
 
-    print(f"  [OK] {result.written} 条已写入，逐条读回校验通过")
+    n_rules = len({a.recipe_id for a in plan.ready}) or result.written
+    unit = (f"{result.written} 条" if n_rules == result.written
+            else f"{n_rules} 条规则（{result.written} 处）")
+    print(f"  [OK] {unit}已写入，逐条读回校验通过")
     print(f"       备份 {result.backup_id}（{_human(result.backup_bytes)}）")
     if result.backup_is_baseline:
         print("       这是出厂基线，已标记为永不清理")

@@ -12,6 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
+from .backup import find_baseline
 from .config import RECIPES_DIR, discover_exe
 from .engine import READY, apply_plan, build_plan, restore
 from .recipes import RecipeError, load_recipes
@@ -216,9 +217,13 @@ class App:
     def restore(self) -> None:
         if not self.exe:
             return
-        if not messagebox.askyesno("确认还原", f"从最近备份还原：\n{self.exe}\n\n确认继续？"):
+        bl = find_baseline(self.exe)
+        bid = bl.id if bl is not None else None
+        prompt = (f"将二进制还原为出厂基线 ({bid})：\n{self.exe}\n\n确认继续？"
+                  if bid else f"从最近备份还原：\n{self.exe}\n\n确认继续？")
+        if not messagebox.askyesno("确认还原", prompt):
             return
-        ok, msg = restore(self.exe, None, confirm=True)
+        ok, msg = restore(self.exe, bid, confirm=True)
         self.say(("  [✓] " if ok else "  [X] ") + msg)
         self.refresh()
 

@@ -55,9 +55,10 @@ if not defined PYTHON (
 )
 
 :have_python
-rem --all-workspaces clears the matrix from every AGENTS.md Antigravity has
-rem opened, not just the current folder.
-%PYTHON% agy_patcher.py undo --all-workspaces %*
+rem Include both this project folder and every workspace Antigravity has
+rem opened, plus optional ~/.gemini/GEMINI.md if injected.
+%PYTHON% agy_patcher.py undo --workspace "%~dp0." --all-workspaces --include-gemini %*
+set "RC=%errorlevel%"
 echo.
 pause
-endlocal
+endlocal & exit /b %RC%

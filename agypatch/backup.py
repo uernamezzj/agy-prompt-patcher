@@ -27,6 +27,7 @@ import datetime as _dt
 import hashlib
 import json
 import os
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -242,6 +243,65 @@ def read_bin(info: BackupInfo) -> bytes:
     return data
 
 
+def _revert_ranges(data: bytes, obj: dict) -> bytes:
+    buf = bytearray(data)
+    for p in obj.get("patches") or []:
+        try:
+            off, ln = int(p["offset"]), int(p["length"])
+            raw = _unb64(str(p["original_b64"]))
+        except (KeyError, TypeError, ValueError) as e:
+            raise ValueError(f"corrupt backup range: {e}")
+        if len(raw) != ln:
+            raise ValueError(f"corrupt backup range at 0x{off:x}: length mismatch")
+        if off < 0 or off + ln > len(buf):
+            raise ValueError(f"corrupt backup range at 0x{off:x}: out of bounds")
+        buf[off:off + ln] = raw
+    return bytes(buf)
+
+
+def _unwind_ranges_chain(exe: Path, current: bytes, target: BackupInfo) -> bytes | None:
+    """Walk incremental backups back to ``target.original_sha256`` when possible."""
+    goal = target.original_sha256.lower()
+    if not goal:
+        return None
+    cur_sha = sha256(current).lower()
+    if cur_sha == goal:
+        return current
+
+    by_patched: dict[str, list[BackupInfo]] = {}
+    for b in list_backups(exe):
+        if b.exists and b.size == len(current) and b.patched_sha256:
+            by_patched.setdefault(b.patched_sha256.lower(), []).append(b)
+
+    q: deque[tuple[str, bytes]] = deque([(cur_sha, current)])
+    seen = {cur_sha}
+    while q:
+        node_sha, state = q.popleft()
+        for step in by_patched.get(node_sha, ()):
+            try:
+                if step.bin_path.is_file():
+                    prev_bytes = read_bin(step)
+                elif step.mode == MODE_RANGES:
+                    obj = json.loads(step.manifest_path.read_text(encoding="utf-8"))
+                    if len(state) != int(obj.get("size") or 0):
+                        continue
+                    prev_bytes = _revert_ranges(state, obj)
+                    if sha256(prev_bytes).lower() != step.original_sha256.lower():
+                        continue
+                else:
+                    continue
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+
+            prev_sha = sha256(prev_bytes).lower()
+            if prev_sha == goal:
+                return prev_bytes
+            if prev_sha not in seen:
+                seen.add(prev_sha)
+                q.append((prev_sha, prev_bytes))
+    return None
+
+
 def read_pristine(exe: Path, info: BackupInfo) -> bytes:
     """Return the pre-patch bytes, rebuilding them from ranges when needed."""
     if info.bin_path.is_file():
@@ -259,24 +319,17 @@ def read_pristine(exe: Path, info: BackupInfo) -> bytes:
     if len(current) != int(obj.get("size") or 0):
         raise ValueError("binary size differs from the backup -- refusing to rebuild")
 
-    buf = bytearray(current)
-    for p in obj.get("patches") or []:
-        try:
-            off, ln = int(p["offset"]), int(p["length"])
-            raw = _unb64(str(p["original_b64"]))
-        except (KeyError, TypeError, ValueError) as e:
-            raise ValueError(f"corrupt backup range: {e}")
-        if len(raw) != ln:
-            raise ValueError(f"corrupt backup range at 0x{off:x}: length mismatch")
-        if off < 0 or off + ln > len(buf):
-            raise ValueError(f"corrupt backup range at 0x{off:x}: out of bounds")
-        buf[off:off + ln] = raw
+    data = _revert_ranges(current, obj)
+    if sha256(data) == info.original_sha256:
+        return data
 
-    data = bytes(buf)
-    if sha256(data) != info.original_sha256:
-        raise ValueError("rebuilt bytes failed SHA256 verification -- the binary was modified "
-                         "after patching, refusing to restore")
-    return data
+    # Fallback: unwind multi-step incremental patches backed up since ``info``.
+    unwound = _unwind_ranges_chain(exe, current, info)
+    if unwound is not None and sha256(unwound) == info.original_sha256:
+        return unwound
+
+    raise ValueError("rebuilt bytes failed SHA256 verification -- the binary was modified "
+                     "after patching, refusing to restore")
 
 
 def prune_backups(exe: Path, keep: int = 1,

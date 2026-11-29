@@ -176,12 +176,15 @@ def verify_l0(workspace: str | os.PathLike[str] | None = None) -> dict:
         bak, mf = l0._backup_files(path)
         if mf.is_file():
             manifest = json.loads(mf.read_text(encoding="utf-8"))
-            pristine = bak.read_text(encoding="utf-8")
+            raw_bak = bak.read_bytes() if bak.is_file() else b""
+            pristine = raw_bak.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
             cleaned, had = l0.strip_matrix(text)
-            add("出厂备份 SHA256", sha_of_text(pristine) == manifest.get("original_sha256"),
-                str(manifest.get("original_sha256", ""))[:16] + "...")
+            orig_sha = manifest.get("original_sha256")
+            sha_ok = _sha(raw_bak) == orig_sha or sha_of_text(pristine) == orig_sha
+            add("出厂备份 SHA256", sha_ok,
+                str(orig_sha or "")[:16] + "...")
             add("用户原文逐字保留", had and cleaned.rstrip() == pristine.rstrip(),
-                f"原始 {len(pristine.encode('utf-8'))} B")
+                f"原始 {len(raw_bak)} B")
         else:
             add("永久备份存在", False, "缺少 .agybak / manifest")
         out["channels"].append(ch)
